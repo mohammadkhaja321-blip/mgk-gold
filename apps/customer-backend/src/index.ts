@@ -19,6 +19,8 @@ import paymentSettingsRouter from "./routes/paymentSettings";
 import partnersRouter from "./routes/partners";
 import paymentsRouter from "./routes/payments";
 import paymentWebhookRouter from "./routes/paymentWebhook";
+import couponsRouter from "./routes/coupons";
+import locationRouter from "./routes/location";
 
 const app = express();
 
@@ -58,6 +60,8 @@ app.use("/api/addresses", addressesRouter);
 app.use("/api/payment-settings", paymentSettingsRouter);
 app.use("/api/partners", partnersRouter);
 app.use("/api/payments", paymentsRouter);
+app.use("/api/coupons", couponsRouter);
+app.use("/api/location", locationRouter);
 
 app.use(notFound);
 app.use(errorHandler);

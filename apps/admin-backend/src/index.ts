@@ -16,6 +16,7 @@ import uploadRouter from "./routes/upload";
 import customersRouter from "./routes/customers";
 import paymentSettingsRouter from "./routes/paymentSettings";
 import partnersRouter from "./routes/partners";
+import couponsRouter from "./routes/coupons";
 
 const app = express();
 
@@ -49,6 +50,7 @@ app.use("/api/upload", uploadRouter);
 app.use("/api/customers", customersRouter);
 app.use("/api/payment-settings", paymentSettingsRouter);
 app.use("/api/partners", partnersRouter);
+app.use("/api/coupons", couponsRouter);
 
 app.use(notFound);
 app.use(errorHandler);

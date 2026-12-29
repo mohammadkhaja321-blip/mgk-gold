@@ -9,6 +9,11 @@ import {
   confirmOrderReservation,
   releaseOrderReservation,
 } from "../lib/inventory";
+import {
+  confirmCouponRedemption,
+  releaseCouponReservation,
+  triggerOrderCompletionAutomations,
+} from "../lib/coupons";
 
 const router = Router();
 
@@ -54,6 +59,7 @@ router.post("/create-order", requireAuth, async (req, res, next) => {
         paymentStatus: "failed",
         orderStatus: "cancelled",
       });
+      await releaseCouponReservation(order.id, "EXPIRED", "reservation_expired_before_payment_init");
       return res.status(410).json({ error: "Payment reservation expired. Please create a new order." });
     }
 
@@ -149,6 +155,7 @@ router.post("/create-order", requireAuth, async (req, res, next) => {
       }).catch((releaseErr) => {
         console.error("Failed to release reservation after Razorpay init error:", releaseErr);
       });
+      await releaseCouponReservation(createdNewOrderId, "RELEASED", "payment_gateway_init_failed").catch(() => null);
     }
 
     const rzpErr = err as { statusCode?: number; error?: { description?: string; code?: string } };
@@ -234,6 +241,7 @@ router.post("/verify", requireAuth, async (req, res, next) => {
     });
 
     if (confirmation.outcome === "refund_required") {
+      await releaseCouponReservation(body.orderId, "RELEASED", "stock_sold_out_refund_required");
       return res.status(409).json({
         error: confirmation.refundInitiated
           ? "Your reservation expired and this item sold out. A refund has been initiated automatically."
@@ -245,6 +253,9 @@ router.post("/verify", requireAuth, async (req, res, next) => {
     if (confirmation.outcome === "duplicate_payment_conflict") {
       return res.status(409).json({ error: "This order was already paid with a different transaction." });
     }
+
+    await confirmCouponRedemption(body.orderId);
+    triggerOrderCompletionAutomations(req.user!.id, body.orderId);
 
     const { data: updatedOrder } = await userClient
       .from("orders")
@@ -299,6 +310,7 @@ router.post("/failed", requireAuth, async (req, res, next) => {
       paymentStatus: "failed",
       orderStatus: "cancelled",
     });
+    await releaseCouponReservation(order.id, "RELEASED", body.reason || "payment_failed");
 
     res.json({ ok: true, release });
   } catch (err) {

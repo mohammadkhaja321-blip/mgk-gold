@@ -1,6 +1,7 @@
 import { config } from "../config";
 import { createServiceClient } from "./supabase";
 import { razorpay } from "./razorpay";
+import { expireCouponReservations, runScheduledAutomationsIfDue } from "./coupons";
 
 export type ReservationOutcome = {
   outcome:
@@ -254,6 +255,11 @@ export function startReservationExpiryWorker() {
       if (expired > 0) {
         console.log(`[inventory-worker] Expired ${expired} overdue reservation(s)`);
       }
+      const expiredCoupons = await expireCouponReservations(100);
+      if (expiredCoupons > 0) {
+        console.log(`[coupon-worker] Expired ${expiredCoupons} overdue coupon reservation(s)`);
+      }
+      void runScheduledAutomationsIfDue();
     } catch (err) {
       console.error(
         "[inventory-worker] Expiration sweep failed:",

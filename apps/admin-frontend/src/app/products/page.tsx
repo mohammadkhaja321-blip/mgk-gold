@@ -17,6 +17,11 @@ type Product = {
   is_featured: boolean;
   cloudinary_image?: string | null;
   category?: { name: string } | null;
+  partner_commission_type?: "default" | "custom";
+  partner_commission_percentage?: number | null;
+  effective_commission_rate?: number;
+  commission_source?: "default" | "custom" | "fixed";
+  estimated_commission_rupees?: number;
 };
 
 type Category = { id: string; name: string };
@@ -26,6 +31,8 @@ export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState("");
+  const [commissionFilter, setCommissionFilter] = useState<"" | "default" | "custom">("");
+  const [globalDefaultRate, setGlobalDefaultRate] = useState<number>(10);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({
@@ -39,18 +46,26 @@ export default function ProductsPage() {
     short_description: "",
     cloudinary_image: "",
     is_featured: false,
+    partner_commission_type: "default" as "default" | "custom",
+    partner_commission_percentage: "",
   });
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [mediaUploading, setMediaUploading] = useState(false);
   const [creating, setCreating] = useState(false);
 
-  async function load() {
+  async function load(filterOverride?: "" | "default" | "custom") {
+    const cf = filterOverride !== undefined ? filterOverride : commissionFilter;
     const [prodRes, catRes] = await Promise.all([
-      api<{ data: Product[] }>(`/api/products?search=${encodeURIComponent(search)}`),
+      api<{ data: Product[]; globalDefaultCommissionRate?: number }>(
+        `/api/products?search=${encodeURIComponent(search)}${cf ? `&commissionType=${cf}` : ""}`
+      ),
       api<{ data: Category[] }>("/api/categories"),
     ]);
     setProducts(prodRes.data);
     setCategories(catRes.data);
+    if (typeof prodRes.globalDefaultCommissionRate === "number") {
+      setGlobalDefaultRate(prodRes.globalDefaultCommissionRate);
+    }
   }
 
   useEffect(() => {
@@ -67,6 +82,14 @@ export default function ProductsPage() {
     if (mediaUploading || creating) return;
     setCreating(true);
     setError("");
+    if (form.partner_commission_type === "custom") {
+      const pct = Number(form.partner_commission_percentage);
+      if (form.partner_commission_percentage === "" || !Number.isFinite(pct) || pct < 0 || pct > 100) {
+        setError("Enter a valid custom commission percentage between 0 and 100.");
+        setCreating(false);
+        return;
+      }
+    }
     try {
       const primaryImage =
         mediaItems.find((i) => i.is_primary && i.media_type === "image") ||
@@ -86,6 +109,11 @@ export default function ProductsPage() {
           cloudinary_public_id: primaryImage?.public_id || null,
           is_featured: form.is_featured,
           is_active: true,
+          partner_commission_type: form.partner_commission_type,
+          partner_commission_percentage:
+            form.partner_commission_type === "custom"
+              ? Number(form.partner_commission_percentage)
+              : null,
         }),
       });
 
@@ -117,6 +145,8 @@ export default function ProductsPage() {
         short_description: "",
         cloudinary_image: "",
         is_featured: false,
+        partner_commission_type: "default",
+        partner_commission_percentage: "",
       });
       setMediaItems([]);
       await load();
@@ -206,6 +236,70 @@ export default function ProductsPage() {
             <input className="field mt-1" value={form.short_description}
               onChange={(e) => setForm({ ...form, short_description: e.target.value })} />
           </div>
+          <div className="md:col-span-2 rounded-xl border p-4 space-y-3" style={{ borderColor: "#e4e0d6", background: "#faf8f3" }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider">Partner Commission Configuration</span>
+              <span className="text-xs opacity-70">Global default: {globalDefaultRate}%</span>
+            </div>
+            <div className="flex flex-wrap gap-4 text-sm">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="create-comm-mode"
+                  checked={form.partner_commission_type === "default"}
+                  onChange={() => setForm({ ...form, partner_commission_type: "default", partner_commission_percentage: "" })}
+                />
+                Use Default Partner Commission ({globalDefaultRate}%)
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="create-comm-mode"
+                  checked={form.partner_commission_type === "custom"}
+                  onChange={() => setForm({ ...form, partner_commission_type: "custom" })}
+                />
+                Custom Product Commission
+              </label>
+            </div>
+            {form.partner_commission_type === "custom" && (
+              <div className="max-w-xs">
+                <label className="text-xs font-medium block mb-1">Custom Commission Percentage (%)</label>
+                <input
+                  className="field"
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  required
+                  placeholder="e.g. 8"
+                  value={form.partner_commission_percentage}
+                  onChange={(e) => setForm({ ...form, partner_commission_percentage: e.target.value })}
+                />
+              </div>
+            )}
+            <p className="text-xs opacity-75">
+              Effective rate:{" "}
+              <strong>
+                {form.partner_commission_type === "custom" && form.partner_commission_percentage !== ""
+                  ? `${form.partner_commission_percentage}% (Custom override)`
+                  : `${globalDefaultRate}% (Global default)`}
+              </strong>
+              {Number(form.price) > 0 && (
+                <>
+                  {" "}· Est. commission/unit:{" "}
+                  <strong>
+                    {formatINR(
+                      (Number(form.price) *
+                        (form.partner_commission_type === "custom" && form.partner_commission_percentage !== ""
+                          ? Number(form.partner_commission_percentage)
+                          : globalDefaultRate)) /
+                        100
+                    )}
+                  </strong>
+                </>
+              )}
+            </p>
+          </div>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={form.is_featured}
               onChange={(e) => setForm({ ...form, is_featured: e.target.checked })} />
@@ -228,13 +322,26 @@ export default function ProductsPage() {
       )}
 
       <div className="card">
-        <div className="flex gap-2 mb-4">
+        <div className="flex flex-wrap gap-2 mb-4">
           <input
-            className="field"
+            className="field flex-1 min-w-[200px]"
             placeholder="Search name or SKU…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          <select
+            className="field w-44"
+            value={commissionFilter}
+            onChange={(e) => {
+              const next = e.target.value as "" | "default" | "custom";
+              setCommissionFilter(next);
+              load(next).catch((err) => setError(err.message));
+            }}
+          >
+            <option value="">All commissions</option>
+            <option value="default">Default rate only</option>
+            <option value="custom">Custom override only</option>
+          </select>
           <button className="btn btn-ghost" onClick={() => load().catch((e) => setError(e.message))}>
             Search
           </button>
@@ -247,6 +354,7 @@ export default function ProductsPage() {
               <th>SKU</th>
               <th>Category</th>
               <th>Price</th>
+              <th>Partner Comm.</th>
               <th>Stock</th>
               <th>Status</th>
               <th></th>
@@ -271,6 +379,19 @@ export default function ProductsPage() {
                 <td>{p.sku}</td>
                 <td>{p.category?.name || "—"}</td>
                 <td>{formatINR(Number(p.price))}</td>
+                <td>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-xs font-semibold">
+                      {p.effective_commission_rate ?? globalDefaultRate}%
+                    </span>
+                    <span
+                      className={`badge ${p.commission_source === "custom" ? "badge-warn" : "badge-muted"}`}
+                      style={{ width: "fit-content" }}
+                    >
+                      {p.commission_source === "custom" ? "Custom" : "Default"}
+                    </span>
+                  </div>
+                </td>
                 <td>{p.stock_quantity}</td>
                 <td>
                   <span className={`badge ${p.is_active ? "badge-ok" : "badge-muted"}`}>
@@ -291,7 +412,7 @@ export default function ProductsPage() {
             ))}
             {products.length === 0 && (
               <tr>
-                <td colSpan={7} className="opacity-50">No products yet — add your first item.</td>
+                <td colSpan={8} className="opacity-50">No products yet — add your first item.</td>
               </tr>
             )}
           </tbody>

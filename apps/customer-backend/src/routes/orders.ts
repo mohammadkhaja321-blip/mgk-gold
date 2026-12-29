@@ -9,6 +9,14 @@ import {
   releaseOrderReservation,
   restoreOrderInventory,
 } from "../lib/inventory";
+import {
+  confirmCouponRedemption,
+  handleCouponOrderReversal,
+  loadCustomerCartItems,
+  loadPromotionSettings,
+  reserveCouponForOrder,
+  validateCouponForCustomer,
+} from "../lib/coupons";
 
 const router = Router();
 
@@ -61,10 +69,34 @@ router.post("/", requireAuth, async (req, res, next) => {
         notes: z.string().max(500).optional(),
         partnerSessionId: z.string().min(12).max(120).optional(),
         idempotencyKey: z.string().min(8).max(120).optional(),
+        couponCode: z.string().trim().max(64).optional().nullable(),
       })
       .parse(req.body);
 
     const supabase = createUserClient(req.accessToken!);
+
+    // Authoritative server-side coupon validation BEFORE creating order/reserving stock
+    let validatedCoupon: Awaited<ReturnType<typeof validateCouponForCustomer>> | null = null;
+    const requestedCouponCode = body.couponCode?.trim() || "";
+    const promoSettings = requestedCouponCode ? await loadPromotionSettings() : null;
+
+    if (requestedCouponCode) {
+      const cartItems = await loadCustomerCartItems(req.user!.id);
+      validatedCoupon = await validateCouponForCustomer({
+        code: requestedCouponCode,
+        userId: req.user!.id,
+        items: cartItems,
+        paymentProvider: body.paymentProvider,
+        settings: promoSettings || undefined,
+        trackFailure: true,
+      });
+      if (!validatedCoupon.valid) {
+        return res.status(409).json({
+          error: validatedCoupon.message,
+          error_code: validatedCoupon.error_code,
+        });
+      }
+    }
 
     let { data: order, error } = await supabase.rpc("create_customer_order", {
       p_address_id: body.addressId,
@@ -112,10 +144,99 @@ router.post("/", requireAuth, async (req, res, next) => {
       id: string;
       partner_id?: string | null;
       order_number: string;
+      payment_expires_at?: string | null;
+      total?: number;
+      subtotal?: number;
+      discount?: number;
+      shipping_fee?: number;
     };
 
+    const service = createServiceClient();
+
+    // Reserve coupon atomically & update authoritative order totals in integer paise
+    if (validatedCoupon && validatedCoupon.valid) {
+      const reserveRes = await reserveCouponForOrder({
+        couponId: validatedCoupon.coupon.id,
+        customerId: req.user!.id,
+        orderId: orderRecord.id,
+        appliedCode: validatedCoupon.applied_code,
+        discountPaise: validatedCoupon.pricing.coupon_discount_paise,
+        shippingDiscountPaise: validatedCoupon.pricing.shipping_discount_paise,
+        assignmentId: validatedCoupon.assignment?.id || null,
+        expiresAt:
+          body.paymentProvider === "razorpay"
+            ? orderRecord.payment_expires_at ||
+              new Date(
+                Date.now() +
+                  (promoSettings?.default_reservation_minutes || config.reservationTtlMinutes) *
+                    60_000
+              ).toISOString()
+            : null,
+      });
+
+      if (!reserveRes.ok) {
+        // Never leave inventory reserved when coupon reservation fails
+        await releaseOrderReservation({
+          orderId: orderRecord.id,
+          targetStatus: "RELEASED",
+          reason: "coupon_reservation_failed",
+          actorId: req.user!.id,
+          paymentStatus: body.paymentProvider === "razorpay" ? "failed" : "pending",
+          orderStatus: "cancelled",
+        }).catch(() => null);
+        return res.status(409).json({
+          error: reserveRes.error || "Coupon could not be reserved. Please try again.",
+        });
+      }
+
+      const p = validatedCoupon.pricing;
+      const orderDiscountRupees = Number(((p.coupon_discount_paise + p.payment_offer_discount_paise) / 100).toFixed(2));
+      const { error: patchErr } = await service
+        .from("orders")
+        .update({
+          coupon_id: validatedCoupon.coupon.id,
+          coupon_code: validatedCoupon.applied_code,
+          coupon_discount_paise: p.coupon_discount_paise,
+          payment_offer_discount_paise: p.payment_offer_discount_paise,
+          shipping_discount_paise: p.shipping_discount_paise,
+          discount: orderDiscountRupees,
+          shipping_fee: p.shipping_fee,
+          total: p.net_payable,
+          discount_breakdown: {
+            code: validatedCoupon.applied_code,
+            coupon_name: validatedCoupon.coupon.name || validatedCoupon.coupon.code,
+            coupon_discount_paise: p.coupon_discount_paise,
+            shipping_discount_paise: p.shipping_discount_paise,
+            payment_offer_discount_paise: p.payment_offer_discount_paise,
+            payment_offer_stacked: p.payment_offer_stacked,
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", orderRecord.id);
+
+      if (patchErr) {
+        console.error("Failed to persist coupon pricing on order:", patchErr.message, {
+          orderId: orderRecord.id,
+        });
+      } else {
+        orderRecord.discount = orderDiscountRupees;
+        orderRecord.shipping_fee = p.shipping_fee;
+        orderRecord.total = p.net_payable;
+        (order as Record<string, unknown>).coupon_code = validatedCoupon.applied_code;
+        (order as Record<string, unknown>).coupon_discount_paise = p.coupon_discount_paise;
+        (order as Record<string, unknown>).shipping_discount_paise = p.shipping_discount_paise;
+        (order as Record<string, unknown>).payment_offer_discount_paise = p.payment_offer_discount_paise;
+      }
+
+      if (
+        body.paymentProvider === "cod" &&
+        promoSettings?.cod_redemption_policy === "confirm_on_order"
+      ) {
+        await confirmCouponRedemption(orderRecord.id);
+      }
+    }
+
     if (orderRecord.partner_id) {
-      const service = createServiceClient();
       const { data: settings, error: settingsError } = await service
         .from("partner_settings")
         .select("order_commission_amount")
@@ -187,6 +308,7 @@ router.post("/:id/cancel", requireAuth, async (req, res, next) => {
         actorId: req.user!.id,
         restock: true,
       });
+      await handleCouponOrderReversal(order.id, false, 0);
       await service
         .from("orders")
         .update({
@@ -205,6 +327,7 @@ router.post("/:id/cancel", requireAuth, async (req, res, next) => {
         paymentStatus: order.payment_provider === "razorpay" ? "failed" : "pending",
         orderStatus: "cancelled",
       });
+      await handleCouponOrderReversal(order.id, false, 0);
     }
 
     const { data: updated } = await supabase

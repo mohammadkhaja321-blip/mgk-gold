@@ -108,6 +108,12 @@ router.patch("/:id/status", requireAdmin, async (req, res, next) => {
       if (confirmErr && !isMissingRpcError(confirmErr)) {
         return res.status(500).json({ error: confirmErr.message });
       }
+      const { error: cpnErr } = await supabase.rpc("confirm_coupon_redemption", {
+        p_order_id: existing.id,
+      });
+      if (cpnErr && !isMissingRpcError(cpnErr)) {
+        console.error("[admin/orders] confirm_coupon_redemption failed:", cpnErr.message);
+      }
     }
 
     // Release or restore inventory on cancellation
@@ -120,6 +126,26 @@ router.patch("/:id/status", requireAdmin, async (req, res, next) => {
       });
       if (restoreErr && !isMissingRpcError(restoreErr)) {
         return res.status(500).json({ error: restoreErr.message });
+      }
+      const { error: revErr } = await supabase.rpc("handle_coupon_order_reversal", {
+        p_order_id: existing.id,
+        p_is_full_refund: false,
+        p_refunded_paise: 0,
+      });
+      if (revErr && !isMissingRpcError(revErr)) {
+        console.error("[admin/orders] handle_coupon_order_reversal failed:", revErr.message);
+      }
+    }
+
+    // Handle full refund coupon reversal
+    if (body.payment_status === "refunded" && existing.payment_status !== "refunded") {
+      const { error: revErr } = await supabase.rpc("handle_coupon_order_reversal", {
+        p_order_id: existing.id,
+        p_is_full_refund: true,
+        p_refunded_paise: 0,
+      });
+      if (revErr && !isMissingRpcError(revErr)) {
+        console.error("[admin/orders] refund coupon reversal failed:", revErr.message);
       }
     }
 

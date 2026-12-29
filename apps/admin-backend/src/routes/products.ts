@@ -6,6 +6,7 @@ import {
   cleanupUnreferencedPublicIds,
   extractPublicIdFromUrl,
 } from "../lib/cloudinary";
+import { resolveProductCommission } from "../lib/commissions";
 
 const router = Router();
 
@@ -52,7 +53,49 @@ const productSchema = z.object({
   is_active: z.boolean().optional(),
   cloudinary_image: z.string().nullable().optional(),
   cloudinary_public_id: z.string().max(300).nullable().optional(),
+  partner_commission_type: z.enum(["default", "custom"]).optional(),
+  partner_commission_percentage: z.number().min(0).max(100).nullable().optional(),
 });
+
+async function getGlobalPartnerSettings(supabase: ReturnType<typeof createServiceClient>) {
+  const { data } = await supabase
+    .from("partner_settings")
+    .select("default_commission_rate, sales_commission_type, sales_fixed_commission_amount")
+    .eq("id", true)
+    .maybeSingle();
+  return {
+    default_commission_rate: Number(data?.default_commission_rate ?? 10),
+    sales_commission_type: (data?.sales_commission_type as "percentage" | "fixed") || "percentage",
+    sales_fixed_commission_amount: Number(data?.sales_fixed_commission_amount ?? 0),
+  };
+}
+
+function attachCommissionPreview<T extends Record<string, unknown>>(
+  row: T,
+  settings: {
+    default_commission_rate: number;
+    sales_commission_type: "percentage" | "fixed";
+    sales_fixed_commission_amount: number;
+  }
+) {
+  const resolved = resolveProductCommission({
+    unitPriceRupees: Number(row.price ?? 0),
+    quantity: 1,
+    productCommissionType: (row.partner_commission_type as string | null) ?? "default",
+    productCommissionPercentage: (row.partner_commission_percentage as number | string | null) ?? null,
+    globalDefaultRate: settings.default_commission_rate,
+    salesCommissionType: settings.sales_commission_type,
+    fixedCommissionRupees: settings.sales_fixed_commission_amount,
+  });
+  return {
+    ...row,
+    global_default_commission_rate: settings.default_commission_rate,
+    effective_commission_rate: resolved.rate,
+    commission_source: resolved.source,
+    estimated_commission_paise: resolved.commission_paise,
+    estimated_commission_rupees: resolved.commission_rupees,
+  };
+}
 
 router.get("/", requireAdmin, async (req, res, next) => {
   try {
@@ -63,6 +106,7 @@ router.get("/", requireAdmin, async (req, res, next) => {
     const to = from + pageSize - 1;
     const search = req.query.search ? String(req.query.search) : "";
     const activeOnly = req.query.active === "true";
+    const commissionType = req.query.commissionType ? String(req.query.commissionType) : "";
 
     let query = supabase
       .from("products")
@@ -70,17 +114,25 @@ router.get("/", requireAdmin, async (req, res, next) => {
       .order("updated_at", { ascending: false });
 
     if (activeOnly) query = query.eq("is_active", true);
+    if (commissionType === "default" || commissionType === "custom") {
+      query = query.eq("partner_commission_type", commissionType);
+    }
     if (search) {
       const q = search.replace(/[%_,]/g, "");
       query = query.or(`name.ilike.%${q}%,sku.ilike.%${q}%`);
     }
 
     query = query.range(from, to);
-    const { data, error, count } = await query;
+    const [{ data, error, count }, settings] = await Promise.all([
+      query,
+      getGlobalPartnerSettings(supabase),
+    ]);
 
     if (error) return res.status(500).json({ error: error.message });
     res.json({
-      data: data || [],
+      data: (data || []).map((row) => attachCommissionPreview(row as Record<string, unknown>, settings)),
+      globalDefaultCommissionRate: settings.default_commission_rate,
+      salesCommissionType: settings.sales_commission_type,
       total: count || 0,
       page,
       pageSize,
@@ -94,15 +146,18 @@ router.get("/", requireAdmin, async (req, res, next) => {
 router.get("/:id", requireAdmin, async (req, res, next) => {
   try {
     const supabase = createServiceClient();
-    const { data, error } = await supabase
-      .from("products")
-      .select("*, category:categories(*), images:product_images(*)")
-      .eq("id", req.params.id)
-      .maybeSingle();
+    const [{ data, error }, settings] = await Promise.all([
+      supabase
+        .from("products")
+        .select("*, category:categories(*), images:product_images(*)")
+        .eq("id", req.params.id)
+        .maybeSingle(),
+      getGlobalPartnerSettings(supabase),
+    ]);
 
     if (error) return res.status(500).json({ error: error.message });
     if (!data) return res.status(404).json({ error: "Product not found" });
-    res.json(data);
+    res.json(attachCommissionPreview(data as Record<string, unknown>, settings));
   } catch (err) {
     next(err);
   }
@@ -113,12 +168,21 @@ router.post("/", requireAdmin, async (req, res, next) => {
     const body = productSchema.parse(req.body);
     const supabase = createServiceClient();
 
-    const basePayload = {
+    const commType = body.partner_commission_type || "default";
+    if (commType === "custom" && (body.partner_commission_percentage === null || body.partner_commission_percentage === undefined)) {
+      return res.status(400).json({ error: "Enter a commission percentage when Custom Product Commission is enabled." });
+    }
+
+    const basePayload: Record<string, unknown> = {
       ...body,
       slug: body.slug || slugify(body.name),
       stock_quantity: body.stock_quantity ?? 0,
       low_stock_threshold: body.low_stock_threshold ?? 5,
       is_active: body.is_active ?? true,
+      partner_commission_type: commType,
+      // Never duplicate the global default rate onto the product row
+      partner_commission_percentage: commType === "custom" ? body.partner_commission_percentage : null,
+      partner_commission_updated_at: new Date().toISOString(),
     };
 
     let { data, error } = await supabase
@@ -127,9 +191,15 @@ router.post("/", requireAdmin, async (req, res, next) => {
       .select()
       .single();
 
-    if (error && isMissingColumnError(error) && "cloudinary_public_id" in basePayload) {
-      const { cloudinary_public_id: _unused, ...fallbackPayload } = basePayload;
-      void _unused;
+    if (error && isMissingColumnError(error)) {
+      const {
+        cloudinary_public_id: _c,
+        partner_commission_type: _pt,
+        partner_commission_percentage: _pp,
+        partner_commission_updated_at: _pu,
+        ...fallbackPayload
+      } = basePayload;
+      void _c; void _pt; void _pp; void _pu;
       const retry = await supabase
         .from("products")
         .insert(fallbackPayload)
@@ -141,7 +211,22 @@ router.post("/", requireAdmin, async (req, res, next) => {
 
     if (error) return res.status(400).json({ error: error.message });
 
-    if ((basePayload.stock_quantity || 0) > 0) {
+    if (commType === "custom") {
+      await supabase
+        .from("product_commission_history")
+        .insert({
+          product_id: data.id,
+          previous_type: null,
+          previous_percentage: null,
+          new_type: commType,
+          new_percentage: body.partner_commission_percentage,
+          changed_by: req.user!.id,
+          reason: "initial_product_creation",
+        })
+        .then(() => undefined, () => undefined);
+    }
+
+    if ((Number(basePayload.stock_quantity) || 0) > 0) {
       await supabase.from("inventory_log").insert({
         product_id: data.id,
         change_quantity: basePayload.stock_quantity,
@@ -164,16 +249,50 @@ router.patch("/:id", requireAdmin, async (req, res, next) => {
     const body = productSchema.partial().parse(req.body);
     const supabase = createServiceClient();
 
+    const { data: prev } = await supabase
+      .from("products")
+      .select("id, partner_commission_type, partner_commission_percentage")
+      .eq("id", req.params.id)
+      .maybeSingle();
+
+    const patch: Record<string, unknown> = { ...body };
+    const commissionChanged =
+      body.partner_commission_type !== undefined || body.partner_commission_percentage !== undefined;
+
+    if (body.partner_commission_type === "default") {
+      // Never retain an old custom percentage when reverting to default
+      patch.partner_commission_percentage = null;
+      patch.partner_commission_updated_at = new Date().toISOString();
+    } else if (body.partner_commission_type === "custom") {
+      const nextPct =
+        body.partner_commission_percentage ??
+        (prev as { partner_commission_percentage?: number | null } | null)?.partner_commission_percentage ??
+        null;
+      if (nextPct === null || nextPct === undefined) {
+        return res.status(400).json({ error: "Enter a commission percentage when Custom Product Commission is enabled." });
+      }
+      patch.partner_commission_percentage = nextPct;
+      patch.partner_commission_updated_at = new Date().toISOString();
+    } else if (body.partner_commission_percentage !== undefined) {
+      patch.partner_commission_updated_at = new Date().toISOString();
+    }
+
     let { data, error } = await supabase
       .from("products")
-      .update(body)
+      .update(patch)
       .eq("id", req.params.id)
       .select()
       .maybeSingle();
 
-    if (error && isMissingColumnError(error) && "cloudinary_public_id" in body) {
-      const { cloudinary_public_id: _unused, ...fallbackBody } = body;
-      void _unused;
+    if (error && isMissingColumnError(error)) {
+      const {
+        cloudinary_public_id: _c,
+        partner_commission_type: _pt,
+        partner_commission_percentage: _pp,
+        partner_commission_updated_at: _pu,
+        ...fallbackBody
+      } = patch;
+      void _c; void _pt; void _pp; void _pu;
       const retry = await supabase
         .from("products")
         .update(fallbackBody)
@@ -186,6 +305,28 @@ router.patch("/:id", requireAdmin, async (req, res, next) => {
 
     if (error) return res.status(400).json({ error: error.message });
     if (!data) return res.status(404).json({ error: "Product not found" });
+
+    if (commissionChanged && prev) {
+      const prevType = (prev as { partner_commission_type?: string | null }).partner_commission_type || "default";
+      const prevPct = (prev as { partner_commission_percentage?: number | null }).partner_commission_percentage ?? null;
+      const nextType = (data as { partner_commission_type?: string }).partner_commission_type || "default";
+      const nextPct = (data as { partner_commission_percentage?: number | null }).partner_commission_percentage ?? null;
+      if (prevType !== nextType || Number(prevPct) !== Number(nextPct)) {
+        await supabase
+          .from("product_commission_history")
+          .insert({
+            product_id: data.id,
+            previous_type: prevType,
+            previous_percentage: prevPct,
+            new_type: nextType,
+            new_percentage: nextPct,
+            changed_by: req.user!.id,
+            reason: "admin_product_edit",
+          })
+          .then(() => undefined, () => undefined);
+      }
+    }
+
     res.json(data);
   } catch (err) {
     if (err instanceof z.ZodError) {
