@@ -1,0 +1,20 @@
+{
+  "local": {
+    "customerFrontend": "http://localhost:3000",
+    "adminFrontend": "http://localhost:3001",
+    "customerBackend": "http://localhost:4000",
+    "adminBackend": "http://localhost:4100"
+  },
+  "tunnel": {
+    "customerFrontend": "https://f7w0l1t5-3000.inc1.devtunnels.ms",
+    "adminFrontend": "https://f7w0l1t5-3001.inc1.devtunnels.ms",
+    "customerBackend": "https://f7w0l1t5-4000.inc1.devtunnels.ms",
+    "adminBackend": "https://f7w0l1t5-4100.inc1.devtunnels.ms"
+  },
+  "live": {
+    "customerFrontend": "",
+    "adminFrontend": "",
+    "customerBackend": "",
+    "adminBackend": ""
+  }
+}

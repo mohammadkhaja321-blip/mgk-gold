@@ -1,0 +1,634 @@
+"use client";
+
+import { FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { User, Package, MapPin, Heart, LogOut } from "lucide-react";
+import { formatPrice, optimizeProductImage } from "@/lib/utils";
+import {
+  CustomerApiError,
+  customerApi,
+  getToken,
+  clearSession,
+} from "@/lib/api";
+import { openRazorpayCheckout, type RazorpayPaymentResult } from "@/lib/razorpay";
+import type { Address, Order, Profile } from "@/types";
+
+type Tab = "orders" | "addresses" | "profile";
+
+function statusClass(status: string) {
+  const s = status.toLowerCase();
+  if (s === "delivered") return "bg-emerald-50 text-emerald-700 border-emerald-200";
+  if (s === "cancelled" || s === "returned") return "bg-red-50 text-red-700 border-red-200";
+  if (s === "shipped" || s === "processing") return "bg-blue-50 text-blue-700 border-blue-200";
+  return "bg-amber-50 text-amber-700 border-amber-200";
+}
+
+export default function AccountPage() {
+  const router = useRouter();
+  const [activeTab, setActiveTab] = useState<Tab>("orders");
+  const [loading, setLoading] = useState(true);
+  const [redirecting, setRedirecting] = useState(false);
+  const [error, setError] = useState("");
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [addresses, setAddresses] = useState<Address[]>([]);
+  const [profileForm, setProfileForm] = useState({ full_name: "", phone: "" });
+  const [saving, setSaving] = useState(false);
+  const [paymentBusyOrderId, setPaymentBusyOrderId] = useState<string | null>(null);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [addrForm, setAddrForm] = useState({
+    full_name: "",
+    phone: "",
+    address_line1: "",
+    address_line2: "",
+    city: "",
+    state: "",
+    pincode: "",
+    is_default: true,
+  });
+
+  async function load() {
+    if (!getToken()) {
+      router.replace("/login?next=/account");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const [me, ord, addr] = await Promise.all([
+        customerApi<{ profile: Profile | null }>("/api/auth/me"),
+        customerApi<{ data: Order[] }>("/api/orders"),
+        customerApi<{ data: Address[] }>("/api/addresses"),
+      ]);
+      setProfile(me.profile);
+      setOrders(ord.data || []);
+      setAddresses(addr.data || []);
+      setProfileForm({
+        full_name: me.profile?.full_name || "",
+        phone: me.profile?.phone || "",
+      });
+    } catch (err) {
+      if (err instanceof CustomerApiError && err.status === 401) {
+        setRedirecting(true);
+        try {
+          await clearSession();
+        } catch (clearError) {
+          console.error("Failed to clear the expired customer session:", clearError);
+        }
+        router.replace("/login?next=/account");
+        return;
+      }
+      setError(err instanceof Error ? err.message : "Failed to load account");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const hasActivePending = orders.some(
+      (o) =>
+        o.payment_provider === "razorpay" &&
+        o.payment_status === "pending" &&
+        o.payment_expires_at
+    );
+    if (!hasActivePending) return;
+    const interval = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [orders]);
+
+  async function cancelOrder(orderId: string) {
+    if (!confirm("Cancel this order and release reserved stock?")) return;
+    setCancellingOrderId(orderId);
+    setError("");
+    try {
+      await customerApi(`/api/orders/${orderId}/cancel`, { method: "POST" });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not cancel order.");
+    } finally {
+      setCancellingOrderId(null);
+    }
+  }
+
+  async function signOut() {
+    await clearSession();
+    router.push("/login");
+  }
+
+  async function retryPayment(order: Order) {
+    setPaymentBusyOrderId(order.id);
+    setError("");
+    try {
+      const rpOrder = await customerApi<{
+        razorpay_order_id: string;
+        amount: number;
+        key_id?: string;
+      }>("/api/payments/create-order", {
+        method: "POST",
+        body: JSON.stringify({ orderId: order.id }),
+      });
+
+      await openRazorpayCheckout({
+        orderNumber: order.order_number,
+        razorpayOrderId: rpOrder.razorpay_order_id,
+        amount: rpOrder.amount,
+        keyId: rpOrder.key_id,
+        customerName: profile?.full_name || order.shipping_address?.full_name || undefined,
+        customerEmail: profile?.email || undefined,
+        customerPhone: profile?.phone || order.shipping_address?.phone || undefined,
+        onSuccess: async (result: RazorpayPaymentResult) => {
+          try {
+            await customerApi("/api/payments/verify", {
+              method: "POST",
+              body: JSON.stringify({
+                razorpay_order_id: result.razorpay_order_id,
+                razorpay_payment_id: result.razorpay_payment_id,
+                razorpay_signature: result.razorpay_signature,
+                orderId: order.id,
+              }),
+            });
+            await load();
+          } catch (paymentError) {
+            setError(
+              paymentError instanceof Error
+                ? paymentError.message
+                : "Payment verification failed. Contact support if amount was deducted."
+            );
+          } finally {
+            setPaymentBusyOrderId(null);
+          }
+        },
+        onDismiss: () => {
+          setPaymentBusyOrderId(null);
+          setError("Payment was not completed. You can retry before this order's reservation expires.");
+        },
+        onError: (paymentError) => {
+          setPaymentBusyOrderId(null);
+          setError(`Payment failed: ${paymentError.description || paymentError.reason || "Unknown error"}`);
+        },
+      });
+    } catch (paymentError) {
+      setPaymentBusyOrderId(null);
+      setError(paymentError instanceof Error ? paymentError.message : "Could not retry payment.");
+    }
+  }
+
+  async function saveProfile(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      const updated = await customerApi<Profile>("/api/auth/me", {
+        method: "PATCH",
+        body: JSON.stringify(profileForm),
+      });
+      setProfile(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addAddress(e: FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError("");
+    try {
+      await customerApi("/api/addresses", {
+        method: "POST",
+        body: JSON.stringify({
+          ...addrForm,
+          address_line2: addrForm.address_line2 || null,
+        }),
+      });
+      setAddrForm({
+        full_name: "",
+        phone: "",
+        address_line1: "",
+        address_line2: "",
+        city: "",
+        state: "",
+        pincode: "",
+        is_default: false,
+      });
+      await load();
+      setActiveTab("addresses");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save address");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteAddress(id: string) {
+    if (!confirm("Delete this address?")) return;
+    try {
+      await customerApi(`/api/addresses/${id}`, { method: "DELETE" });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    }
+  }
+
+  if (loading || redirecting) {
+    return (
+      <div className="mgk-container py-20 text-center text-charcoal-500">Loading account…</div>
+    );
+  }
+
+  const initials = (profile?.full_name || profile?.email || "MG")
+    .split(" ")
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  return (
+    <div className="py-12 bg-charcoal-50 min-h-screen">
+      <div className="mgk-container">
+        <div className="bg-gradient-to-r from-charcoal-900 via-charcoal-800 to-burgundy-950 text-white rounded-2xl p-6 md:p-8 mb-8 flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="flex items-center gap-4">
+            <div className="w-16 h-16 rounded-full bg-gold-500/20 text-gold-400 font-bold text-2xl flex items-center justify-center border border-gold-500/30">
+              {initials}
+            </div>
+            <div>
+              <h1
+                className="text-2xl md:text-3xl font-bold mgk-text-gold"
+                style={{ fontFamily: "var(--font-display)" }}
+              >
+                Welcome back, {profile?.full_name || "Customer"}
+              </h1>
+              <p className="text-xs text-charcoal-300 mt-1">
+                {profile?.email || "—"}
+                {profile?.created_at
+                  ? ` • Member since ${new Date(profile.created_at).getFullYear()}`
+                  : ""}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={signOut}
+            className="mgk-btn mgk-btn-secondary text-white border-white/20 hover:bg-white/10"
+          >
+            <LogOut className="w-4 h-4" />
+            Sign Out
+          </button>
+        </div>
+
+        {error && (
+          <p className="mb-4 text-sm text-burgundy-600 bg-burgundy-50 border border-burgundy-100 rounded-xl px-3 py-2">
+            {error}
+          </p>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
+          <div className="lg:col-span-1">
+            <div className="bg-white rounded-2xl border border-charcoal-100 p-3 space-y-1">
+              {(
+                [
+                  { id: "orders", label: "My Orders", icon: Package },
+                  { id: "addresses", label: "Saved Addresses", icon: MapPin },
+                  { id: "profile", label: "Account Profile", icon: User },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all ${
+                    activeTab === tab.id
+                      ? "bg-gold-50 text-gold-700 font-bold"
+                      : "text-charcoal-600 hover:bg-charcoal-50"
+                  }`}
+                >
+                  <tab.icon className="w-4 h-4" />
+                  {tab.label}
+                </button>
+              ))}
+              <Link
+                href="/wishlist"
+                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold text-charcoal-600 hover:bg-charcoal-50"
+              >
+                <Heart className="w-4 h-4" />
+                Wishlist
+              </Link>
+              <Link
+                href="/account/partner"
+                className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold text-charcoal-600 hover:bg-charcoal-50"
+              >
+                <span className="w-4 h-4 text-gold-600">₹</span>
+                Become a Partner
+              </Link>
+            </div>
+          </div>
+
+          <div className="lg:col-span-3">
+            {activeTab === "orders" && (
+              <div className="space-y-6">
+                <h2
+                  className="text-xl font-bold text-charcoal-900 mb-4"
+                  style={{ fontFamily: "var(--font-heading)" }}
+                >
+                  Order History
+                </h2>
+                {orders.length === 0 ? (
+                  <div className="bg-white rounded-2xl border border-charcoal-100 p-8 text-center">
+                    <p className="text-charcoal-500 mb-4">No orders yet.</p>
+                    <Link href="/shop" className="mgk-btn mgk-btn-primary">
+                      Start shopping
+                    </Link>
+                  </div>
+                ) : (
+                  orders.map((order) => (
+                    <div
+                      key={order.id}
+                      className="bg-white rounded-2xl border border-charcoal-100 p-6 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between border-b border-charcoal-100 pb-4 gap-3">
+                        <div>
+                          <span className="text-xs text-charcoal-400 block">Order ID</span>
+                          <span className="font-semibold text-sm text-charcoal-900">
+                            {order.order_number}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-xs text-charcoal-400 block">Date</span>
+                          <span className="text-sm text-charcoal-700">
+                            {new Date(order.created_at).toLocaleDateString("en-IN", {
+                              day: "numeric",
+                              month: "short",
+                              year: "numeric",
+                            })}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-xs text-charcoal-400 block">Status</span>
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold border capitalize ${statusClass(order.status)}`}
+                          >
+                            {order.status}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-xs text-charcoal-400 block">Total</span>
+                          <span className="font-bold text-sm mgk-price">
+                            {formatPrice(Number(order.total))}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        {(order.items || []).map((item) => (
+                          <div key={item.id} className="flex items-center justify-between gap-3 text-sm py-1">
+                            <div className="flex items-center gap-3 min-w-0">
+                              {item.product?.cloudinary_image && (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={optimizeProductImage(item.product.cloudinary_image, 120)}
+                                  alt={item.product_name_snapshot}
+                                  className="w-10 h-10 rounded-lg object-cover border border-charcoal-100 flex-shrink-0"
+                                />
+                              )}
+                              <span className="text-charcoal-800 truncate">
+                                {item.product_name_snapshot} × {item.quantity}
+                              </span>
+                            </div>
+                            <span className="font-medium text-charcoal-900 flex-shrink-0">
+                              {formatPrice(Number(item.total_price))}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      {(Number(order.discount) > 0 || Number(order.shipping_fee) > 0) && (
+                        <div className="border-t border-charcoal-100 pt-2 space-y-1 text-xs text-charcoal-500">
+                          <div className="flex justify-between">
+                            <span>Subtotal</span>
+                            <span>{formatPrice(Number(order.subtotal))}</span>
+                          </div>
+                          {Number(order.discount) > 0 && (
+                            <div className="flex justify-between text-emerald-600">
+                              <span>Discount</span>
+                              <span>-{formatPrice(Number(order.discount))}</span>
+                            </div>
+                          )}
+                          {Number(order.shipping_fee) > 0 && (
+                            <div className="flex justify-between">
+                              <span>Shipping</span>
+                              <span>{formatPrice(Number(order.shipping_fee))}</span>
+                            </div>
+                          )}
+                          <div className="flex justify-between font-semibold text-charcoal-800">
+                            <span>Paid</span>
+                            <span>{formatPrice(Number(order.total))}</span>
+                          </div>
+                        </div>
+                      )}
+                      <p className="text-xs text-charcoal-400 capitalize">
+                        Payment: {order.payment_status}
+                        {order.payment_provider ? ` · ${order.payment_provider}` : ""}
+                        {order.reservation_status && order.reservation_status !== "NONE"
+                          ? ` · Reservation: ${order.reservation_status.toLowerCase()}`
+                          : ""}
+                      </p>
+                      {order.reconciliation_status === "REFUND_REQUIRED" && (
+                        <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                          Refund required: {order.failure_reason || "Payment arrived after stock sold out."}
+                        </p>
+                      )}
+                      {order.reconciliation_status === "REFUND_INITIATED" && (
+                        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                          Refund has been initiated for this order.
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {order.payment_provider === "razorpay" &&
+                          order.payment_status === "pending" &&
+                          order.status === "pending" &&
+                          order.payment_expires_at &&
+                          (Date.parse(order.payment_expires_at) > nowMs ? (
+                            <button
+                              type="button"
+                              onClick={() => retryPayment(order)}
+                              disabled={paymentBusyOrderId !== null}
+                              className="mgk-btn mgk-btn-primary"
+                            >
+                              {paymentBusyOrderId === order.id ? "Opening payment…" : "Retry payment"}
+                            </button>
+                          ) : (
+                            <p className="text-xs text-red-600">
+                              Payment reservation expired. Please place a new order.
+                            </p>
+                          ))}
+                        {["pending", "confirmed", "processing"].includes(order.status) && (
+                          <button
+                            type="button"
+                            onClick={() => cancelOrder(order.id)}
+                            disabled={cancellingOrderId === order.id}
+                            className="mgk-btn mgk-btn-secondary text-xs"
+                          >
+                            {cancellingOrderId === order.id ? "Cancelling…" : "Cancel order"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {activeTab === "addresses" && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-2xl border border-charcoal-100 p-6">
+                  <h2
+                    className="text-xl font-bold text-charcoal-900 mb-4"
+                    style={{ fontFamily: "var(--font-heading)" }}
+                  >
+                    Saved Shipping Addresses
+                  </h2>
+                  {addresses.length === 0 ? (
+                    <p className="text-sm text-charcoal-500 mb-4">No addresses saved yet.</p>
+                  ) : (
+                    <div className="grid md:grid-cols-2 gap-4 mb-6">
+                      {addresses.map((a) => (
+                        <div
+                          key={a.id}
+                          className={`border rounded-xl p-4 ${
+                            a.is_default
+                              ? "border-gold-200 bg-gold-50/40"
+                              : "border-charcoal-100"
+                          }`}
+                        >
+                          {a.is_default && (
+                            <span className="text-xs font-bold text-gold-700 uppercase tracking-wider">
+                              Default
+                            </span>
+                          )}
+                          <p className="font-semibold text-charcoal-900 text-sm mt-1">{a.full_name}</p>
+                          <p className="text-xs text-charcoal-600 mt-1 leading-relaxed">
+                            {a.address_line1}
+                            {a.address_line2 ? `, ${a.address_line2}` : ""}
+                            <br />
+                            {a.city}, {a.state} - {a.pincode}
+                          </p>
+                          <p className="text-xs text-charcoal-500 mt-2">Phone: {a.phone}</p>
+                          <button
+                            type="button"
+                            onClick={() => deleteAddress(a.id)}
+                            className="text-xs text-burgundy-600 mt-3 font-semibold"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <form onSubmit={addAddress} className="border-t border-charcoal-100 pt-4 grid md:grid-cols-2 gap-3">
+                    <h3 className="md:col-span-2 font-semibold text-sm">Add address</h3>
+                    {(
+                      [
+                        ["full_name", "Full name"],
+                        ["phone", "Phone"],
+                        ["address_line1", "Address line 1"],
+                        ["address_line2", "Address line 2"],
+                        ["city", "City"],
+                        ["state", "State"],
+                        ["pincode", "Pincode"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <div key={key} className={key.startsWith("address") ? "md:col-span-2" : ""}>
+                        <label className="mgk-label">{label}</label>
+                        <input
+                          className="mgk-input"
+                          required={key !== "address_line2"}
+                          value={addrForm[key]}
+                          onChange={(e) => setAddrForm({ ...addrForm, [key]: e.target.value })}
+                        />
+                      </div>
+                    ))}
+                    <label className="flex items-center gap-2 text-sm md:col-span-2">
+                      <input
+                        type="checkbox"
+                        checked={addrForm.is_default}
+                        onChange={(e) =>
+                          setAddrForm({ ...addrForm, is_default: e.target.checked })
+                        }
+                      />
+                      Set as default
+                    </label>
+                    <div className="md:col-span-2">
+                      <button type="submit" className="mgk-btn mgk-btn-primary" disabled={saving}>
+                        {saving ? "Saving…" : "Save address"}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "profile" && (
+              <form
+                onSubmit={saveProfile}
+                className="bg-white rounded-2xl border border-charcoal-100 p-6 space-y-4"
+              >
+                <h2
+                  className="text-xl font-bold text-charcoal-900 mb-4"
+                  style={{ fontFamily: "var(--font-heading)" }}
+                >
+                  Profile Information
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="mgk-label">Full Name</label>
+                    <input
+                      type="text"
+                      className="mgk-input"
+                      value={profileForm.full_name}
+                      onChange={(e) =>
+                        setProfileForm({ ...profileForm, full_name: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="mgk-label">Phone</label>
+                    <input
+                      type="text"
+                      className="mgk-input"
+                      value={profileForm.phone}
+                      onChange={(e) =>
+                        setProfileForm({ ...profileForm, phone: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mgk-label">Email</label>
+                  <input
+                    type="email"
+                    className="mgk-input bg-charcoal-50"
+                    value={profile?.email || ""}
+                    disabled
+                  />
+                </div>
+                <button type="submit" className="mgk-btn mgk-btn-primary" disabled={saving}>
+                  {saving ? "Saving…" : "Save Changes"}
+                </button>
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

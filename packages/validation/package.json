@@ -1,0 +1,14 @@
+{
+  "name": "@mgk/validation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reusable Zod validation schemas for MGK Gold Covering services",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "zod": "^3.24.0"
+  }
+}

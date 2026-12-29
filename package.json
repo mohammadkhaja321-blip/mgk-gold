@@ -1,0 +1,33 @@
+{
+  "name": "mgk-gold-covering-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MGK Gold Covering e-commerce monorepo — customer storefront, customer API, admin panel, admin API, and shared packages",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:customer-frontend": "npm --prefix apps/customer-frontend run dev",
+    "dev:customer-backend": "npm --prefix apps/customer-backend run dev",
+    "dev:admin-frontend": "npm --prefix apps/admin-frontend run dev",
+    "dev:admin-backend": "npm --prefix apps/admin-backend run dev",
+    "build:customer-frontend": "npm --prefix apps/customer-frontend run build",
+    "build:customer-backend": "npm --prefix apps/customer-backend run build",
+    "build:admin-frontend": "npm --prefix apps/admin-frontend run build",
+    "build:admin-backend": "npm --prefix apps/admin-backend run build",
+    "build": "npm run build:customer-backend && npm run build:admin-backend && npm run build:customer-frontend && npm run build:admin-frontend",
+    "typecheck:customer-frontend": "npm --prefix apps/customer-frontend run typecheck",
+    "typecheck:customer-backend": "npm --prefix apps/customer-backend run typecheck",
+    "typecheck:admin-frontend": "npm --prefix apps/admin-frontend run typecheck",
+    "typecheck:admin-backend": "npm --prefix apps/admin-backend run typecheck",
+    "typecheck": "npm run typecheck:customer-backend && npm run typecheck:admin-backend && npm run typecheck:customer-frontend && npm run typecheck:admin-frontend",
+    "lint:customer-frontend": "npm --prefix apps/customer-frontend run lint",
+    "lint:admin-frontend": "npm --prefix apps/admin-frontend run lint",
+    "lint": "npm run lint:customer-frontend && npm run lint:admin-frontend"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}
