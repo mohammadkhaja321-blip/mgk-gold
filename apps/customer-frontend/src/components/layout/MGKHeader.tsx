@@ -2,10 +2,12 @@
 
 import { useState, useEffect, useRef, type KeyboardEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Search, ShoppingBag, Heart, User, Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getToken } from "@/lib/api";
 import { CART_CHANGED_EVENT, fetchCartCount, getCachedCartCount } from "@/lib/commerce-client";
+import VoiceSearchButton from "@/components/shop/VoiceSearchButton";
 
 const NAV_LINKS = [
   { label: "Home", href: "/" },
@@ -16,6 +18,7 @@ const NAV_LINKS = [
 ];
 
 export default function MGKHeader() {
+  const router = useRouter();
   const [isScrolled, setIsScrolled] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
@@ -146,6 +149,14 @@ export default function MGKHeader() {
                 onChange={(event) => setSearchQuery(event.target.value)}
                 aria-label="Search jewellery"
               />
+              <VoiceSearchButton
+                className="absolute right-1.5 top-1/2 -translate-y-1/2"
+                label="Search jewellery by voice"
+                onTranscript={(transcript) => {
+                  setSearchQuery(transcript);
+                  router.push(`/shop?search=${encodeURIComponent(transcript)}`);
+                }}
+              />
             </form>
             <Link href={accountHref} className="mgk-header-icon" aria-label="Account"><User aria-hidden="true" /></Link>
             <Link href="/wishlist" className="mgk-header-icon" aria-label="Wishlist"><Heart aria-hidden="true" /></Link>
@@ -208,6 +219,14 @@ export default function MGKHeader() {
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 aria-label="Search jewellery"
+              />
+              <VoiceSearchButton
+                label="Search jewellery by voice"
+                onTranscript={(transcript) => {
+                  setSearchQuery(transcript);
+                  setIsMobileSearchOpen(false);
+                  router.push(`/shop?search=${encodeURIComponent(transcript)}`);
+                }}
               />
               <button type="submit">Search</button>
             </form>

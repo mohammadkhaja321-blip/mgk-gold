@@ -3,6 +3,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { createServiceClient, createUserClient } from "../lib/supabase";
 import { optionalAuth, requireAuth } from "../middleware/auth";
+import { isMissingCommissionSchemaError, resolveProductCommission } from "../lib/commissions";
 
 const router = Router();
 
@@ -150,16 +151,18 @@ router.get("/me", requireAuth, async (req, res, next) => {
     const { data: partner } = await service.from("partners").select("id, partner_code, referral_code, status, commission_rate, approved_at").eq("user_id", req.user!.id).maybeSingle();
     if (!partner) return res.json({ application, partner: null });
 
-    const [{ count: visits }, { count: orders }, { count: sales }, { data: salesOrders }, { data: settings }, { data: commissions }, { data: ledger }, { data: withdrawals }, { data: paymentDetails }] = await Promise.all([
+    const [{ count: visits }, { count: orders }, { count: sales }, { data: allPartnerOrders }, { data: settings }, { data: commissions }, { data: commissionItems }, { data: ledger }, { data: withdrawals }, { data: paymentDetails }, { data: notifications }] = await Promise.all([
       service.from("partner_referrals").select("id", { count: "exact", head: true }).eq("partner_id", partner.id),
       service.from("orders").select("id", { count: "exact", head: true }).eq("partner_id", partner.id),
       service.from("orders").select("id", { count: "exact", head: true }).eq("partner_id", partner.id).eq("status", "delivered").eq("payment_status", "paid"),
-      service.from("orders").select("subtotal, discount").eq("partner_id", partner.id).eq("status", "delivered").eq("payment_status", "paid"),
-      service.from("partner_settings").select("default_commission_rate, sales_commission_type, sales_fixed_commission_amount, visit_commission_amount, order_commission_amount, attribution_window_days").eq("id", true).maybeSingle(),
-      service.from("partner_commissions").select("status, commission_amount, eligible_amount, commission_rate, order_id, created_at").eq("partner_id", partner.id).order("created_at", { ascending: false }),
-      service.from("partner_commission_ledger").select("entry_type, amount, description, source_key, created_at").eq("partner_id", partner.id).order("created_at", { ascending: false }),
-      service.from("partner_withdrawals").select("id, request_amount, status, admin_comment, requested_at, processed_at, transaction_reference").eq("partner_id", partner.id).order("requested_at", { ascending: false }),
+      service.from("orders").select("id, order_number, status, payment_status, subtotal, discount, total, created_at, items:order_items(product_name_snapshot, quantity, total_price)").eq("partner_id", partner.id).order("created_at", { ascending: false }).limit(200),
+      service.from("partner_settings").select("default_commission_rate, sales_commission_type, sales_fixed_commission_amount, visit_commission_amount, order_commission_amount, minimum_withdrawal, attribution_window_days").eq("id", true).maybeSingle(),
+      service.from("partner_commissions").select("id, status, commission_amount, eligible_amount, commission_rate, order_id, created_at, approved_at, available_at, reversed_at").eq("partner_id", partner.id).order("created_at", { ascending: false }),
+      service.from("partner_commission_items").select("id, commission_id, order_id, order_item_id, product_id, quantity, gross_line_paise, discount_share_paise, eligible_line_paise, commission_source, commission_rate, commission_amount_paise, status, created_at").eq("partner_id", partner.id).order("created_at", { ascending: false }).limit(300),
+      service.from("partner_commission_ledger").select("id, entry_type, amount, description, source_key, created_at").eq("partner_id", partner.id).order("created_at", { ascending: false }),
+      service.from("partner_withdrawals").select("*").eq("partner_id", partner.id).order("requested_at", { ascending: false }),
       service.from("partner_payment_details").select("id, account_holder_name, ifsc, upi_id, verification_status, bank_account_number").eq("partner_id", partner.id).maybeSingle(),
+      service.from("partner_notifications").select("id, transaction_id, event_type, title, message, is_read, created_at").eq("partner_id", partner.id).order("created_at", { ascending: false }).limit(30),
     ]);
     const [{ data: referralRows }, { data: orderRows }] = await Promise.all([
       service.from("partner_referrals").select("id").eq("partner_id", partner.id),
@@ -171,17 +174,225 @@ router.get("/me", requireAuth, async (req, res, next) => {
     if (Number(settings?.order_commission_amount || 0) > 0) {
       await Promise.all((orderRows || []).map((order) => service.from("partner_commission_ledger").upsert({ partner_id: partner.id, entry_type: "order_commission", amount: Number(settings!.order_commission_amount), description: "Partner referred order commission", source_key: `order:${order.id}` }, { onConflict: "source_key" })));
     }
-    const { data: refreshedLedger } = await service.from("partner_commission_ledger").select("entry_type, amount, description, source_key, created_at").eq("partner_id", partner.id).order("created_at", { ascending: false });
-    const pending = (commissions || []).filter((c) => ["pending", "approved"].includes(c.status)).reduce((s, c) => s + Number(c.commission_amount), 0);
-    const earned = (commissions || []).filter((c) => ["available", "paid"].includes(c.status)).reduce((s, c) => s + Number(c.commission_amount), 0);
+    const { data: refreshedLedger } = await service.from("partner_commission_ledger").select("id, entry_type, amount, description, source_key, created_at").eq("partner_id", partner.id).order("created_at", { ascending: false });
+
+    const toP = (n: unknown) => Math.round((Number(n) || 0) * 100);
+    const commRows = commissions || [];
+    const wRows = withdrawals || [];
+    const ordRows = allPartnerOrders || [];
     const effectiveLedger = refreshedLedger || ledger || [];
-    const available = effectiveLedger.reduce((s, entry) => s + Number(entry.amount), 0);
-    const visitEarnings = effectiveLedger.filter((entry) => entry.entry_type === "visit_commission").reduce((s, entry) => s + Number(entry.amount), 0);
-    const orderEarnings = effectiveLedger.filter((entry) => entry.entry_type === "order_commission").reduce((s, entry) => s + Number(entry.amount), 0);
-    const salesEarnings = (commissions || []).filter((c) => ["available", "paid"].includes(c.status)).reduce((s, c) => s + Number(c.commission_amount), 0);
-    const salesAmount = (salesOrders || []).reduce((sum, order) => sum + Math.max(0, Number(order.subtotal) - Number(order.discount || 0)), 0);
-    res.json({ application, partner, settings, stats: { visits: visits || 0, orders: orders || 0, sales: sales || 0, salesAmount, pendingCommission: pending, availableCommission: available, totalEarned: earned, visitEarnings, orderEarnings, salesEarnings, conversionRate: visits ? ((orders || 0) / visits) * 100 : 0 }, ledger: effectiveLedger, commissions: commissions || [], withdrawals: withdrawals || [], paymentDetails: paymentDetails ? { ...paymentDetails, bank_account_number: paymentDetails.bank_account_number ? `••••${paymentDetails.bank_account_number.slice(-4)}` : null, ifsc: paymentDetails.ifsc ? `${paymentDetails.ifsc.slice(0, 4)}${"•".repeat(Math.max(0, paymentDetails.ifsc.length - 4))}` : null } : null });
+
+    const pendingPaise = commRows.filter((c) => c.status === "pending").reduce((s, c) => s + toP(c.commission_amount), 0);
+    const approvedPaise = commRows.filter((c) => c.status === "approved").reduce((s, c) => s + toP(c.commission_amount), 0);
+    const salesEarningsPaise = commRows.filter((c) => ["available", "paid"].includes(c.status)).reduce((s, c) => s + toP(c.commission_amount), 0);
+    const reversedPaise = commRows.filter((c) => ["reversed", "refunded", "cancelled"].includes(c.status)).reduce((s, c) => s + toP(c.commission_amount), 0);
+    const availablePaise = effectiveLedger.reduce((s, entry) => s + toP(entry.amount), 0);
+    const visitEarningsPaise = effectiveLedger.filter((entry) => entry.entry_type === "visit_commission").reduce((s, entry) => s + toP(entry.amount), 0);
+    const orderEarningsPaise = effectiveLedger.filter((entry) => entry.entry_type === "order_commission").reduce((s, entry) => s + toP(entry.amount), 0);
+
+    const withdrawalRequestedPaise = wRows.filter((w) => ["pending", "under_review"].includes(w.status)).reduce((s, w) => s + toP(w.request_amount), 0);
+    const withdrawalProcessingPaise = wRows.filter((w) => ["accepted", "processing"].includes(w.status)).reduce((s, w) => s + toP(w.request_amount), 0);
+    const totalPaidPaise = wRows.filter((w) => w.status === "credited").reduce((s, w) => s + toP(w.request_amount), 0);
+    const totalRejectedPaise = wRows.filter((w) => w.status === "rejected").reduce((s, w) => s + toP(w.request_amount), 0);
+    const totalCommissionEarnedPaise = salesEarningsPaise + visitEarningsPaise + orderEarningsPaise + pendingPaise + approvedPaise;
+
+    const salesAmountPaise = ordRows
+      .filter((o) => o.status === "delivered" && o.payment_status === "paid")
+      .reduce((sum, o) => sum + Math.max(0, toP(o.subtotal) - toP(o.discount)), 0);
+
+    // Hydrate itemized commission snapshots with order number, date, and product name
+    const orderMap = new Map(ordRows.map((o) => [o.id, o]));
+    const itemProdIds = Array.from(new Set((commissionItems || []).map((ci) => ci.product_id).filter(Boolean) as string[]));
+    const prodNameMap = new Map<string, string>();
+    if (itemProdIds.length) {
+      const { data: prods } = await service.from("products").select("id, name").in("id", itemProdIds);
+      for (const pr of prods || []) prodNameMap.set(pr.id, pr.name);
+    }
+
+    const enrichedCommissionItems = (commissionItems || []).map((ci) => {
+      const ord = orderMap.get(ci.order_id);
+      return {
+        ...ci,
+        order_number: ord?.order_number || ci.order_id.slice(0, 8),
+        order_status: ord?.status || null,
+        payment_status: ord?.payment_status || null,
+        order_date: ord?.created_at || ci.created_at,
+        product_name: ci.product_id ? prodNameMap.get(ci.product_id) || "Product" : "Product",
+      };
+    });
+
+    const commByOrderMap = new Map(commRows.map((c) => [c.order_id, c]));
+    const salesHistory = ordRows.map((o) => {
+      const comm = commByOrderMap.get(o.id);
+      const itemsList = (o.items || []) as Array<{ product_name_snapshot: string; quantity: number; total_price: number }>;
+      return {
+        id: o.id,
+        order_number: o.order_number,
+        order_date: o.created_at,
+        order_status: o.status,
+        payment_status: o.payment_status,
+        order_amount: Number(o.total || 0),
+        eligible_amount: Math.max(0, Number(o.subtotal || 0) - Number(o.discount || 0)),
+        products_summary: itemsList.map((i) => `${i.product_name_snapshot} ×${i.quantity}`).join(", ") || "—",
+        total_quantity: itemsList.reduce((s, i) => s + Number(i.quantity || 0), 0),
+        commission_amount: comm ? Number(comm.commission_amount) : 0,
+        commission_status: comm ? comm.status : o.status === "cancelled" ? "cancelled" : o.payment_status === "paid" ? "pending" : "awaiting_payment",
+        attribution_status: "attributed",
+      };
+    });
+
+    res.json({
+      application,
+      partner,
+      settings,
+      stats: {
+        visits: visits || 0,
+        orders: orders || 0,
+        sales: sales || 0,
+        salesAmount: salesAmountPaise / 100,
+        totalCommissionEarned: totalCommissionEarnedPaise / 100,
+        pendingCommission: pendingPaise / 100,
+        approvedCommission: approvedPaise / 100,
+        availableCommission: availablePaise / 100,
+        withdrawalRequested: withdrawalRequestedPaise / 100,
+        withdrawalProcessing: withdrawalProcessingPaise / 100,
+        totalPaid: totalPaidPaise / 100,
+        totalRejected: totalRejectedPaise / 100,
+        totalReversed: reversedPaise / 100,
+        totalEarned: (salesEarningsPaise + visitEarningsPaise + orderEarningsPaise) / 100,
+        visitEarnings: visitEarningsPaise / 100,
+        orderEarnings: orderEarningsPaise / 100,
+        salesEarnings: salesEarningsPaise / 100,
+        conversionRate: visits ? ((orders || 0) / visits) * 100 : 0,
+      },
+      ledger: effectiveLedger,
+      commissions: commRows.map((c) => {
+        const ord = orderMap.get(c.order_id);
+        return {
+          ...c,
+          order_number: ord?.order_number || c.order_id.slice(0, 8),
+          payment_status: ord?.payment_status || null,
+          order_status: ord?.status || null,
+        };
+      }),
+      commissionItems: enrichedCommissionItems,
+      salesHistory,
+      withdrawals: wRows,
+      notifications: notifications || [],
+      paymentDetails: paymentDetails
+        ? {
+            ...paymentDetails,
+            bank_account_number: paymentDetails.bank_account_number ? `••••${paymentDetails.bank_account_number.slice(-4)}` : null,
+            ifsc: paymentDetails.ifsc ? `${paymentDetails.ifsc.slice(0, 4)}${"•".repeat(Math.max(0, paymentDetails.ifsc.length - 4))}` : null,
+          }
+        : null,
+    });
   } catch (err) { next(err); }
+});
+
+/**
+ * GET /api/partners/commission-rates?search=...
+ * Transparent product-level commission disclosure for authenticated approved partners.
+ * Never exposes internal admin notes or sensitive financial configuration.
+ */
+router.get("/commission-rates", requireAuth, async (req, res, next) => {
+  try {
+    const service = createServiceClient();
+    const { data: partner } = await service
+      .from("partners")
+      .select("id, referral_code, status")
+      .eq("user_id", req.user!.id)
+      .eq("status", "approved")
+      .maybeSingle();
+
+    if (!partner) {
+      return res.status(403).json({ error: "Approved partner account required" });
+    }
+
+    const search = req.query.search ? String(req.query.search).replace(/[%_,]/g, "").trim() : "";
+
+    const [settingsRes, productsRes] = await Promise.all([
+      service
+        .from("partner_settings")
+        .select("default_commission_rate, sales_commission_type, sales_fixed_commission_amount, attribution_window_days")
+        .eq("id", true)
+        .maybeSingle(),
+      (() => {
+        let q = service
+          .from("products")
+          .select("id, name, slug, price, cloudinary_image, partner_commission_type, partner_commission_percentage, partner_commission_updated_at")
+          .eq("is_active", true)
+          .order("name", { ascending: true })
+          .limit(200);
+        if (search) q = q.ilike("name", `%${search}%`);
+        return q;
+      })(),
+    ]);
+
+    let productRows: Array<Record<string, unknown>> = [];
+    let schemaMissing = false;
+
+    if (productsRes.error && isMissingCommissionSchemaError(productsRes.error)) {
+      schemaMissing = true;
+      let fallbackQ = service
+        .from("products")
+        .select("id, name, slug, price, cloudinary_image")
+        .eq("is_active", true)
+        .order("name", { ascending: true })
+        .limit(200);
+      if (search) fallbackQ = fallbackQ.ilike("name", `%${search}%`);
+      const fb = await fallbackQ;
+      productRows = (fb.data || []) as Array<Record<string, unknown>>;
+    } else if (productsRes.error) {
+      return res.status(500).json({ error: productsRes.error.message });
+    } else {
+      productRows = (productsRes.data || []) as Array<Record<string, unknown>>;
+    }
+
+    const globalRate = Number(settingsRes.data?.default_commission_rate ?? 10);
+    const salesMode = (settingsRes.data?.sales_commission_type as "percentage" | "fixed") || "percentage";
+    const fixedAmt = Number(settingsRes.data?.sales_fixed_commission_amount ?? 0);
+
+    const items = productRows.map((p) => {
+      const resolved = resolveProductCommission({
+        unitPriceRupees: Number(p.price ?? 0),
+        quantity: 1,
+        productCommissionType: (p.partner_commission_type as string | null) ?? "default",
+        productCommissionPercentage: (p.partner_commission_percentage as number | string | null) ?? null,
+        globalDefaultRate: globalRate,
+        salesCommissionType: salesMode,
+        fixedCommissionRupees: fixedAmt,
+      });
+      return {
+        id: String(p.id),
+        name: String(p.name),
+        slug: String(p.slug),
+        price: Number(p.price ?? 0),
+        image_url: (p.cloudinary_image as string | null) || null,
+        commission_source: resolved.source,
+        commission_label: resolved.label,
+        effective_commission_rate: resolved.rate,
+        estimated_earning_paise: resolved.commission_paise,
+        estimated_earning: resolved.commission_rupees,
+        updated_at: (p.partner_commission_updated_at as string | null) || null,
+      };
+    });
+
+    res.json({
+      schema_missing: schemaMissing,
+      default_commission_rate: globalRate,
+      sales_commission_type: salesMode,
+      sales_fixed_commission_amount: fixedAmt,
+      attribution_window_days: Number(settingsRes.data?.attribution_window_days ?? 30),
+      policy:
+        salesMode === "fixed"
+          ? "Fixed commission is credited once per delivered and paid referred order."
+          : "Commission is calculated per product on the eligible line subtotal after order discounts (excluding shipping and taxes). Products with Special Product Commission override the standard partner rate. Historical completed orders retain their original rate snapshot.",
+      products: items,
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.post("/application", requireAuth, async (req, res, next) => {
@@ -206,14 +417,35 @@ router.put("/payment-details", requireAuth, async (req, res, next) => {
   } catch (err) { if (err instanceof z.ZodError) return res.status(400).json({ error: err.flatten() }); next(err); }
 });
 
+router.post("/notifications/:id/read", requireAuth, async (req, res, next) => {
+  try {
+    const service = createServiceClient();
+    const { data: partner } = await service.from("partners").select("id").eq("user_id", req.user!.id).maybeSingle();
+    if (!partner) return res.status(403).json({ error: "Partner account required" });
+    await service.from("partner_notifications").update({ is_read: true }).eq("id", req.params.id).eq("partner_id", partner.id);
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+
 router.post("/withdrawals", requireAuth, async (req, res, next) => {
   try {
     const { amount } = z.object({ amount: z.number().positive() }).parse(req.body);
-    const service = createServiceClient();
-    const { data, error } = await createUserClient(req.accessToken!).rpc("request_partner_withdrawal", { p_amount: amount });
+    const { data: withdrawalId, error } = await createUserClient(req.accessToken!).rpc("request_partner_withdrawal", { p_amount: amount });
     if (error) return res.status(400).json({ error: error.message });
-    res.status(201).json({ id: data });
-  } catch (err) { if (err instanceof z.ZodError) return res.status(400).json({ error: err.flatten() }); next(err); }
+
+    // Return the actual saved DB record so frontend never fabricates state
+    const service = createServiceClient();
+    const { data: saved } = await service
+      .from("partner_withdrawals")
+      .select("*")
+      .eq("id", String(withdrawalId))
+      .maybeSingle();
+
+    res.status(201).json({ id: withdrawalId, withdrawal: saved || { id: withdrawalId, request_amount: amount, status: "pending" } });
+  } catch (err) {
+    if (err instanceof z.ZodError) return res.status(400).json({ error: "Enter a valid positive withdrawal amount." });
+    next(err);
+  }
 });
 
 router.post("/withdrawals/:id/cancel", requireAuth, async (req, res, next) => {

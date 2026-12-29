@@ -40,10 +40,7 @@ export default function MGKProductCard({
   const [busy, setBusy] = useState<"wish" | null>(null);
   const [message, setMessage] = useState("");
   const [isWishlisted, setIsWishlisted] = useState(false);
-  const [cartEntry, setCartEntry] = useState<CartProductEntry | null>(() => {
-    const cached = getCachedCartItemsByProduct();
-    return cached ? cached.get(product.id) ?? null : null;
-  });
+  const [cartEntry, setCartEntry] = useState<CartProductEntry | null>(null);
   const wishInFlight = useRef(false);
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 

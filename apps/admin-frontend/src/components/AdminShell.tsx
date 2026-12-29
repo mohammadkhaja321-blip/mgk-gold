@@ -13,6 +13,7 @@ import {
   Users,
   CreditCard,
   Handshake,
+  TicketPercent,
   LogOut,
 } from "lucide-react";
 import { clearToken, getToken, redirectToLogin } from "@/lib/api";
@@ -26,6 +27,7 @@ const LINKS = [
   { href: "/categories", label: "Categories", icon: Tags },
   { href: "/collections", label: "Collections", icon: Layers },
   { href: "/payment-settings", label: "Payment offers", icon: CreditCard },
+  { href: "/discounts", label: "Discounts & Coupons", icon: TicketPercent },
   { href: "/partners", label: "Partners", icon: Handshake },
 ];
 

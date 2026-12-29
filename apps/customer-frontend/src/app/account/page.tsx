@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { User, Package, MapPin, Heart, LogOut } from "lucide-react";
+import { User, Package, MapPin, Heart, LogOut, TicketPercent, Bell, Copy, Check, Loader2, Edit3 } from "lucide-react";
 import { formatPrice, optimizeProductImage } from "@/lib/utils";
 import {
   CustomerApiError,
@@ -12,9 +12,34 @@ import {
   clearSession,
 } from "@/lib/api";
 import { openRazorpayCheckout, type RazorpayPaymentResult } from "@/lib/razorpay";
-import type { Address, Order, Profile } from "@/types";
+import { detectDeliveryAddress, stageLabel, type LocationStage } from "@/lib/location";
+import type { Address, Order, Profile, PromotionNotification } from "@/types";
 
-type Tab = "orders" | "addresses" | "profile";
+type Tab = "orders" | "coupons" | "addresses" | "profile";
+
+type MyCouponItem = {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  assigned_reason?: string | null;
+  discount_type: string;
+  discount_value: number;
+  min_order_paise: number | null;
+  max_discount_paise: number | null;
+  terms_text: string | null;
+  status?: string;
+  expires_at: string | null;
+};
+
+type MyCouponsResponse = {
+  available: MyCouponItem[];
+  used: MyCouponItem[];
+  expired: MyCouponItem[];
+  revoked: MyCouponItem[];
+  public_offers: MyCouponItem[];
+  notifications: PromotionNotification[];
+};
 
 function statusClass(status: string) {
   const s = status.toLowerCase();
@@ -33,11 +58,18 @@ export default function AccountPage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [addresses, setAddresses] = useState<Address[]>([]);
-  const [profileForm, setProfileForm] = useState({ full_name: "", phone: "" });
+  const [myCoupons, setMyCoupons] = useState<MyCouponsResponse | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [profileForm, setProfileForm] = useState({ full_name: "", phone: "", birth_date: "" });
   const [saving, setSaving] = useState(false);
   const [paymentBusyOrderId, setPaymentBusyOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
+  const [locatingAddr, setLocatingAddr] = useState(false);
+  const [addrLocStage, setAddrLocStage] = useState<LocationStage>("idle");
+  const [addrLocMsg, setAddrLocMsg] = useState("");
+  const [addrLocErr, setAddrLocErr] = useState("");
   const [addrForm, setAddrForm] = useState({
     full_name: "",
     phone: "",
@@ -57,17 +89,20 @@ export default function AccountPage() {
     setLoading(true);
     setError("");
     try {
-      const [me, ord, addr] = await Promise.all([
+      const [me, ord, addr, cpn] = await Promise.all([
         customerApi<{ profile: Profile | null }>("/api/auth/me"),
         customerApi<{ data: Order[] }>("/api/orders"),
         customerApi<{ data: Address[] }>("/api/addresses"),
+        customerApi<MyCouponsResponse>("/api/coupons/my").catch(() => null),
       ]);
       setProfile(me.profile);
       setOrders(ord.data || []);
       setAddresses(addr.data || []);
+      setMyCoupons(cpn);
       setProfileForm({
         full_name: me.profile?.full_name || "",
         phone: me.profile?.phone || "",
+        birth_date: me.profile?.birth_date || "",
       });
     } catch (err) {
       if (err instanceof CustomerApiError && err.status === 401) {
@@ -190,7 +225,11 @@ export default function AccountPage() {
     try {
       const updated = await customerApi<Profile>("/api/auth/me", {
         method: "PATCH",
-        body: JSON.stringify(profileForm),
+        body: JSON.stringify({
+          full_name: profileForm.full_name,
+          phone: profileForm.phone,
+          birth_date: profileForm.birth_date || null,
+        }),
       });
       setProfile(updated);
     } catch (err) {
@@ -200,18 +239,90 @@ export default function AccountPage() {
     }
   }
 
+  async function markNotificationRead(id: string) {
+    await customerApi(`/api/coupons/notifications/${id}/read`, { method: "POST" }).catch(() => null);
+    setMyCoupons((prev) =>
+      prev
+        ? {
+            ...prev,
+            notifications: prev.notifications.map((n) => (n.id === id ? { ...n, is_read: true } : n)),
+          }
+        : prev
+    );
+  }
+
+  function copyCouponCode(code: string) {
+    navigator.clipboard?.writeText(code).catch(() => null);
+    setCopiedCode(code);
+    window.setTimeout(() => setCopiedCode((c) => (c === code ? null : c)), 2000);
+  }
+
+  async function detectForAccountAddress() {
+    if (locatingAddr) return;
+    setLocatingAddr(true);
+    setAddrLocMsg("");
+    setAddrLocErr("");
+    setAddrLocStage("requesting_permission");
+    try {
+      const geo = await detectDeliveryAddress((st) => setAddrLocStage(st));
+      setAddrForm((prev) => ({
+        ...prev,
+        address_line1: geo.address_line1 || prev.address_line1,
+        address_line2: geo.address_line2 || prev.address_line2,
+        city: geo.city || prev.city,
+        state: geo.state || prev.state,
+        pincode: geo.pincode || prev.pincode,
+      }));
+      setAddrLocMsg(
+        geo.approximate
+          ? `Approximate location detected (${geo.formatted_address}). Please complete your exact street & PIN code.`
+          : `Location detected! Please verify all fields before saving. ${geo.warnings?.join(" ") || ""}`
+      );
+    } catch (err) {
+      setAddrLocErr(err instanceof Error ? err.message : "Could not detect location.");
+    } finally {
+      setLocatingAddr(false);
+    }
+  }
+
+  function startEditAddress(a: Address) {
+    setEditingAddressId(a.id);
+    setAddrLocMsg("");
+    setAddrLocErr("");
+    setAddrForm({
+      full_name: a.full_name,
+      phone: a.phone,
+      address_line1: a.address_line1,
+      address_line2: a.address_line2 || "",
+      city: a.city,
+      state: a.state,
+      pincode: a.pincode,
+      is_default: a.is_default,
+    });
+  }
+
   async function addAddress(e: FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError("");
     try {
-      await customerApi("/api/addresses", {
-        method: "POST",
-        body: JSON.stringify({
-          ...addrForm,
-          address_line2: addrForm.address_line2 || null,
-        }),
-      });
+      const payload = {
+        ...addrForm,
+        address_line2: addrForm.address_line2 || null,
+      };
+      if (editingAddressId) {
+        await customerApi(`/api/addresses/${editingAddressId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await customerApi("/api/addresses", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
+      setEditingAddressId(null);
+      setAddrLocMsg("");
       setAddrForm({
         full_name: "",
         phone: "",
@@ -299,6 +410,7 @@ export default function AccountPage() {
               {(
                 [
                   { id: "orders", label: "My Orders", icon: Package },
+                  { id: "coupons", label: "My Coupons", icon: TicketPercent },
                   { id: "addresses", label: "Saved Addresses", icon: MapPin },
                   { id: "profile", label: "Account Profile", icon: User },
                 ] as const
@@ -418,7 +530,7 @@ export default function AccountPage() {
                           </div>
                           {Number(order.discount) > 0 && (
                             <div className="flex justify-between text-emerald-600">
-                              <span>Discount</span>
+                              <span>Discount{order.coupon_code ? ` (${order.coupon_code})` : ""}</span>
                               <span>-{formatPrice(Number(order.discount))}</span>
                             </div>
                           )}
@@ -487,6 +599,116 @@ export default function AccountPage() {
               </div>
             )}
 
+            {activeTab === "coupons" && (
+              <div className="space-y-6">
+                <h2
+                  className="text-xl font-bold text-charcoal-900"
+                  style={{ fontFamily: "var(--font-heading)" }}
+                >
+                  My Coupons &amp; Rewards
+                </h2>
+
+                {myCoupons?.notifications && myCoupons.notifications.some((n) => !n.is_read) && (
+                  <div className="space-y-2">
+                    {myCoupons.notifications
+                      .filter((n) => !n.is_read)
+                      .slice(0, 3)
+                      .map((n) => (
+                        <div
+                          key={n.id}
+                          className="bg-gold-50 border border-gold-200 rounded-2xl p-4 flex items-start justify-between gap-3"
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <Bell className="w-4 h-4 text-gold-700 mt-0.5 flex-shrink-0" />
+                            <div>
+                              <div className="font-semibold text-sm text-charcoal-900">{n.title}</div>
+                              <p className="text-xs text-charcoal-600 mt-0.5">{n.message}</p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => markNotificationRead(n.id)}
+                            className="text-xs font-semibold text-gold-800 hover:underline flex-shrink-0"
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                )}
+
+                {([
+                  { title: "Available Rewards", items: myCoupons?.available || [], badge: "bg-emerald-50 text-emerald-700 border-emerald-200", canCopy: true },
+                  { title: "Storewide Offers", items: myCoupons?.public_offers || [], badge: "bg-gold-50 text-gold-800 border-gold-200", canCopy: true },
+                  { title: "Used Coupons", items: myCoupons?.used || [], badge: "bg-charcoal-100 text-charcoal-600 border-charcoal-200", canCopy: false },
+                  { title: "Expired Coupons", items: myCoupons?.expired || [], badge: "bg-red-50 text-red-700 border-red-200", canCopy: false },
+                  { title: "Revoked Coupons", items: myCoupons?.revoked || [], badge: "bg-red-50 text-red-700 border-red-200", canCopy: false },
+                ] as const).map((section) =>
+                  section.items.length === 0 && section.title !== "Available Rewards" ? null : (
+                    <div key={section.title} className="space-y-3">
+                      <h3 className="text-sm font-bold text-charcoal-700">{section.title}</h3>
+                      {section.items.length === 0 ? (
+                        <div className="bg-white rounded-2xl border border-charcoal-100 p-6 text-sm text-charcoal-500">
+                          No personal rewards assigned yet. Complete orders or add your birthday in your profile to unlock exclusive offers!
+                        </div>
+                      ) : (
+                        <div className="grid sm:grid-cols-2 gap-4">
+                          {section.items.map((c) => (
+                            <div
+                              key={`${section.title}-${c.id}`}
+                              className="bg-white rounded-2xl border border-charcoal-100 p-4 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono font-bold text-xs px-2.5 py-1 rounded-lg bg-cream-50 border border-dashed border-gold-400 text-gold-900">
+                                  {c.code}
+                                </span>
+                                {section.canCopy ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => copyCouponCode(c.code)}
+                                    className="text-xs font-semibold text-gold-700 flex items-center gap-1 hover:underline"
+                                  >
+                                    {copiedCode === c.code ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                                    {copiedCode === c.code ? "Copied" : "Copy"}
+                                  </button>
+                                ) : (
+                                  <span className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full border ${section.badge}`}>
+                                    {c.status || "unavailable"}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-semibold text-sm text-charcoal-900">{c.name}</div>
+                              <div className="text-xs text-charcoal-600">
+                                {c.discount_type === "free_shipping"
+                                  ? "Free Shipping"
+                                  : c.discount_type === "fixed"
+                                    ? `Flat ₹${c.discount_value.toLocaleString("en-IN")} off`
+                                    : `${c.discount_value}% off${
+                                        c.max_discount_paise
+                                          ? ` (up to ${formatPrice(c.max_discount_paise / 100)})`
+                                          : ""
+                                      }`}
+                                {c.min_order_paise ? ` · Min order ${formatPrice(c.min_order_paise / 100)}` : ""}
+                              </div>
+                              {(c.description || c.assigned_reason) && (
+                                <p className="text-xs text-charcoal-500">{c.description || c.assigned_reason}</p>
+                              )}
+                              {c.expires_at && (
+                                <p className="text-[11px] text-charcoal-400">
+                                  {section.canCopy ? "Expires " : "Ended "}
+                                  {new Date(c.expires_at).toLocaleDateString("en-IN")}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                )}
+              </div>
+            )}
+
             {activeTab === "addresses" && (
               <div className="space-y-6">
                 <div className="bg-white rounded-2xl border border-charcoal-100 p-6">
@@ -522,20 +744,44 @@ export default function AccountPage() {
                             {a.city}, {a.state} - {a.pincode}
                           </p>
                           <p className="text-xs text-charcoal-500 mt-2">Phone: {a.phone}</p>
-                          <button
-                            type="button"
-                            onClick={() => deleteAddress(a.id)}
-                            className="text-xs text-burgundy-600 mt-3 font-semibold"
-                          >
-                            Delete
-                          </button>
+                          <div className="flex items-center gap-4 mt-3">
+                            <button
+                              type="button"
+                              onClick={() => startEditAddress(a)}
+                              className="text-xs text-gold-700 font-semibold inline-flex items-center gap-1"
+                            >
+                              <Edit3 className="w-3 h-3" /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteAddress(a.id)}
+                              className="text-xs text-burgundy-600 font-semibold"
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
                   )}
 
                   <form onSubmit={addAddress} className="border-t border-charcoal-100 pt-4 grid md:grid-cols-2 gap-3">
-                    <h3 className="md:col-span-2 font-semibold text-sm">Add address</h3>
+                    <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-semibold text-sm">
+                        {editingAddressId ? "Edit saved address" : "Add address"}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={detectForAccountAddress}
+                        disabled={locatingAddr}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-gold-400 bg-gold-50 px-3 py-1.5 text-xs font-semibold text-gold-900 hover:bg-gold-100 disabled:opacity-60"
+                      >
+                        {locatingAddr ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <MapPin className="w-3.5 h-3.5 text-gold-700" />}
+                        {locatingAddr ? stageLabel(addrLocStage) : "Find Location"}
+                      </button>
+                    </div>
+                    {addrLocErr && <p className="md:col-span-2 text-xs text-burgundy-700 bg-burgundy-50 border border-burgundy-200 rounded-lg px-3 py-2">{addrLocErr}</p>}
+                    {addrLocMsg && <p className="md:col-span-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">{addrLocMsg}</p>}
                     {(
                       [
                         ["full_name", "Full name"],
@@ -552,8 +798,15 @@ export default function AccountPage() {
                         <input
                           className="mgk-input"
                           required={key !== "address_line2"}
+                          maxLength={key === "pincode" ? 6 : undefined}
+                          inputMode={key === "pincode" || key === "phone" ? "numeric" : undefined}
                           value={addrForm[key]}
-                          onChange={(e) => setAddrForm({ ...addrForm, [key]: e.target.value })}
+                          onChange={(e) =>
+                            setAddrForm({
+                              ...addrForm,
+                              [key]: key === "pincode" ? e.target.value.replace(/\D/g, "").slice(0, 6) : e.target.value,
+                            })
+                          }
                         />
                       </div>
                     ))}
@@ -567,10 +820,22 @@ export default function AccountPage() {
                       />
                       Set as default
                     </label>
-                    <div className="md:col-span-2">
+                    <div className="md:col-span-2 flex gap-2">
                       <button type="submit" className="mgk-btn mgk-btn-primary" disabled={saving}>
-                        {saving ? "Saving…" : "Save address"}
+                        {saving ? "Saving…" : editingAddressId ? "Update address" : "Save address"}
                       </button>
+                      {editingAddressId && (
+                        <button
+                          type="button"
+                          className="mgk-btn mgk-btn-secondary"
+                          onClick={() => {
+                            setEditingAddressId(null);
+                            setAddrForm({ full_name: "", phone: "", address_line1: "", address_line2: "", city: "", state: "", pincode: "", is_default: false });
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      )}
                     </div>
                   </form>
                 </div>
@@ -612,14 +877,27 @@ export default function AccountPage() {
                     />
                   </div>
                 </div>
-                <div>
-                  <label className="mgk-label">Email</label>
-                  <input
-                    type="email"
-                    className="mgk-input bg-charcoal-50"
-                    value={profile?.email || ""}
-                    disabled
-                  />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="mgk-label">Email</label>
+                    <input
+                      type="email"
+                      className="mgk-input bg-charcoal-50"
+                      value={profile?.email || ""}
+                      disabled
+                    />
+                  </div>
+                  <div>
+                    <label className="mgk-label">Birthday (unlock birthday rewards)</label>
+                    <input
+                      type="date"
+                      className="mgk-input"
+                      value={profileForm.birth_date}
+                      onChange={(e) =>
+                        setProfileForm({ ...profileForm, birth_date: e.target.value })
+                      }
+                    />
+                  </div>
                 </div>
                 <button type="submit" className="mgk-btn mgk-btn-primary" disabled={saving}>
                   {saving ? "Saving…" : "Save Changes"}

@@ -10,6 +10,7 @@ export interface Profile {
   phone: string | null;
   email: string | null;
   avatar_url: string | null;
+  birth_date?: string | null;
   role: "customer" | "admin" | "manager";
   created_at: string;
   updated_at: string;
@@ -133,6 +134,18 @@ export interface Order {
   shipping_fee: number;
   tax: number;
   total: number;
+  coupon_code?: string | null;
+  coupon_discount_paise?: number;
+  shipping_discount_paise?: number;
+  payment_offer_discount_paise?: number;
+  discount_breakdown?: {
+    code: string;
+    coupon_name?: string;
+    coupon_discount_paise: number;
+    shipping_discount_paise: number;
+    payment_offer_discount_paise: number;
+    payment_offer_stacked: boolean;
+  } | null;
   shipping_address: Address | null;
   created_at: string;
   updated_at: string;
@@ -181,6 +194,58 @@ export interface Coupon {
   expires_at: string | null;
   is_active: boolean;
   created_at: string;
+}
+
+export interface CouponPricingBreakdown {
+  currency: "INR";
+  subtotal_paise: number;
+  eligible_subtotal_paise: number;
+  shipping_fee_paise: number;
+  shipping_discount_paise: number;
+  coupon_discount_paise: number;
+  payment_offer_discount_paise: number;
+  total_discount_paise: number;
+  net_payable_paise: number;
+  subtotal: number;
+  shipping_fee: number;
+  shipping_discount: number;
+  coupon_discount: number;
+  payment_offer_discount: number;
+  total_discount: number;
+  net_payable: number;
+  payment_offer_stacked: boolean;
+}
+
+export interface AvailableCouponItem {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  terms_text: string | null;
+  banner_url?: string | null;
+  discount_type: "percentage" | "fixed" | "free_shipping" | "product_discount" | "category_discount";
+  discount_value: number;
+  min_order_paise: number | null;
+  max_discount_paise: number | null;
+  expires_at: string | null;
+  payment_method_restrictions?: string[];
+  assigned?: boolean;
+  assigned_reason?: string | null;
+  qualifies: boolean;
+  reason_code: string | null;
+  disqualify_reason: string | null;
+  missing_amount_paise: number;
+  preview_discount_paise: number;
+}
+
+export interface PromotionNotification {
+  id: string;
+  title: string;
+  message: string;
+  template_key: string;
+  is_read: boolean;
+  created_at: string;
+  coupon_id: string | null;
 }
 
 export interface Collection {

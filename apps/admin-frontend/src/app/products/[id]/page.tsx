@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import AdminShell from "@/components/AdminShell";
 import MediaGalleryInput, { type MediaItem } from "@/components/MediaGalleryInput";
-import { api, getToken } from "@/lib/api";
+import { api, formatINR, getToken } from "@/lib/api";
 
 type Category = { id: string; name: string };
 
@@ -31,6 +31,9 @@ type Product = {
   is_active: boolean;
   material: string | null;
   finish: string | null;
+  partner_commission_type?: "default" | "custom";
+  partner_commission_percentage?: number | null;
+  global_default_commission_rate?: number;
   images?: Array<{
     id: string;
     image_url: string;
@@ -106,6 +109,21 @@ export default function EditProductPage() {
         mediaItems.find((i) => i.is_primary && i.media_type === "image") ||
         mediaItems.find((i) => i.media_type === "image");
 
+      if (form.partner_commission_type === "custom") {
+        const pct = Number(form.partner_commission_percentage);
+        if (
+          form.partner_commission_percentage === null ||
+          form.partner_commission_percentage === undefined ||
+          !Number.isFinite(pct) ||
+          pct < 0 ||
+          pct > 100
+        ) {
+          setError("Enter a valid custom commission percentage between 0 and 100.");
+          setSaving(false);
+          return;
+        }
+      }
+
       // Save product fields
       await api(`/api/products/${id}`, {
         method: "PATCH",
@@ -130,6 +148,11 @@ export default function EditProductPage() {
           low_stock_threshold: Number(form.low_stock_threshold),
           amazon_url: form.amazon_url || null,
           flipkart_url: form.flipkart_url || null,
+          partner_commission_type: form.partner_commission_type || "default",
+          partner_commission_percentage:
+            form.partner_commission_type === "custom"
+              ? Number(form.partner_commission_percentage)
+              : null,
         }),
       });
 
@@ -329,6 +352,83 @@ export default function EditProductPage() {
             value={form.description || ""}
             onChange={(e) => setForm({ ...form, description: e.target.value || null })}
           />
+        </div>
+
+        <div className="md:col-span-2 rounded-xl border p-4 space-y-3" style={{ borderColor: "#e4e0d6", background: "#faf8f3" }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider">Partner Commission Configuration</span>
+            <span className="text-xs opacity-70">
+              Global default: {form.global_default_commission_rate ?? 10}%
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-4 text-sm">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="edit-comm-mode"
+                checked={(form.partner_commission_type || "default") === "default"}
+                onChange={() =>
+                  setForm({ ...form, partner_commission_type: "default", partner_commission_percentage: null })
+                }
+              />
+              Use Default Partner Commission ({form.global_default_commission_rate ?? 10}%)
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="edit-comm-mode"
+                checked={form.partner_commission_type === "custom"}
+                onChange={() =>
+                  setForm({
+                    ...form,
+                    partner_commission_type: "custom",
+                    partner_commission_percentage:
+                      form.partner_commission_percentage ?? form.global_default_commission_rate ?? 10,
+                  })
+                }
+              />
+              Custom Product Commission
+            </label>
+          </div>
+          {form.partner_commission_type === "custom" && (
+            <div className="max-w-xs">
+              <label className="text-xs font-medium block mb-1">Custom Commission Percentage (%)</label>
+              <input
+                className="field"
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                required
+                value={form.partner_commission_percentage ?? ""}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    partner_commission_percentage: e.target.value === "" ? null : Number(e.target.value),
+                  })
+                }
+              />
+            </div>
+          )}
+          <p className="text-xs opacity-75">
+            Effective rate:{" "}
+            <strong>
+              {form.partner_commission_type === "custom" && form.partner_commission_percentage !== null
+                ? `${form.partner_commission_percentage}% (Custom override)`
+                : `${form.global_default_commission_rate ?? 10}% (Global default)`}
+            </strong>
+            {" "}· Est. commission/unit:{" "}
+            <strong>
+              {formatINR(
+                (Number(form.price || 0) *
+                  (form.partner_commission_type === "custom" && form.partner_commission_percentage !== null
+                    ? Number(form.partner_commission_percentage)
+                    : Number(form.global_default_commission_rate ?? 10))) /
+                  100
+              )}
+            </strong>
+            . Historical orders keep their original rate snapshot.
+          </p>
         </div>
 
         <div className="md:col-span-2 flex flex-wrap gap-4 text-sm">

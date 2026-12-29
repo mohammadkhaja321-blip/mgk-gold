@@ -8,6 +8,12 @@ import {
   isMissingReservationRpcError,
   releaseOrderReservation,
 } from "../lib/inventory";
+import {
+  confirmCouponRedemption,
+  handleCouponOrderReversal,
+  releaseCouponReservation,
+  triggerOrderCompletionAutomations,
+} from "../lib/coupons";
 
 const router = Router();
 
@@ -143,6 +149,7 @@ router.post("/", async (req, res) => {
           paymentStatus: "failed",
           orderStatus: "cancelled",
         });
+        await releaseCouponReservation(orderId, "RELEASED", payment.error_description || "payment_failed_webhook");
         await updateWebhookEvent(eventId, {
           order_id: orderId,
           processing_status: "PROCESSED",
@@ -157,14 +164,23 @@ router.post("/", async (req, res) => {
       const paymentId = refund?.payment_id;
       if (paymentId) {
         const service = createServiceClient();
-        await service
+        const { data: refundedOrder } = await service
           .from("orders")
           .update({
             payment_status: "refunded",
             reconciliation_status: "REFUNDED",
             updated_at: new Date().toISOString(),
           })
-          .eq("payment_id", paymentId);
+          .eq("payment_id", paymentId)
+          .select("id, total")
+          .maybeSingle();
+        if (refundedOrder?.id) {
+          await handleCouponOrderReversal(
+            refundedOrder.id,
+            true,
+            Math.round(Number(refundedOrder.total || 0) * 100)
+          );
+        }
       }
       await updateWebhookEvent(eventId, { processing_status: "PROCESSED" });
       return res.status(200).json({ received: true, processed: true });
@@ -207,7 +223,7 @@ router.post("/", async (req, res) => {
     const service = createServiceClient();
     const { data: order, error: loadError } = await service
       .from("orders")
-      .select("id, total, payment_provider, payment_status, payment_id")
+      .select("id, user_id, total, payment_provider, payment_status, payment_id")
       .eq("id", orderId)
       .maybeSingle();
 
@@ -255,6 +271,9 @@ router.post("/", async (req, res) => {
       confirmation.outcome === "refund_required" ||
       confirmation.outcome === "duplicate_payment_conflict"
     ) {
+      if (confirmation.outcome === "refund_required") {
+        await releaseCouponReservation(orderId, "RELEASED", "stock_sold_out_refund_required");
+      }
       await updateWebhookEvent(eventId, {
         order_id: orderId,
         processing_status: "RECONCILIATION_REQUIRED",
@@ -266,6 +285,11 @@ router.post("/", async (req, res) => {
         reconciliationRequired: true,
         refundInitiated: Boolean(confirmation.refundInitiated),
       });
+    }
+
+    await confirmCouponRedemption(orderId);
+    if (order.user_id) {
+      triggerOrderCompletionAutomations(order.user_id, orderId);
     }
 
     await updateWebhookEvent(eventId, { order_id: orderId, processing_status: "PROCESSED" });

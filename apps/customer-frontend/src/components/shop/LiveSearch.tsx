@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useRouter } from "next/navigation";
+import VoiceSearchButton from "./VoiceSearchButton";
 
 type LiveSearchProps = {
   initialValue?: string;
@@ -19,24 +20,31 @@ export default function LiveSearch({
 }: LiveSearchProps) {
   const router = useRouter();
   const [value, setValue] = useState(initialValue);
+  const [prevInitial, setPrevInitial] = useState(initialValue);
 
-  useEffect(() => {
+  if (initialValue !== prevInitial) {
+    setPrevInitial(initialValue);
     setValue(initialValue);
-  }, [initialValue]);
+  }
+
+  function navigateSearch(queryText: string, replace = false) {
+    const params = new URLSearchParams();
+    const query = queryText.trim();
+    if (query) params.set("search", query);
+    if (category && category !== "all") params.set("category", category);
+    const queryString = params.toString();
+    const href = queryString ? `/shop?${queryString}` : "/shop";
+    if (replace) router.replace(href);
+    else router.push(href);
+  }
 
   useEffect(() => {
     if (value === initialValue) return;
-
     const timer = window.setTimeout(() => {
-      const params = new URLSearchParams();
-      const query = value.trim();
-      if (query) params.set("search", query);
-      if (category && category !== "all") params.set("category", category);
-      const queryString = params.toString();
-      router.replace(queryString ? `/shop?${queryString}` : "/shop");
+      navigateSearch(value, true);
     }, 300);
-
     return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category, initialValue, router, value]);
 
   return (
@@ -44,12 +52,7 @@ export default function LiveSearch({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          const query = value.trim();
-          const params = new URLSearchParams();
-          if (query) params.set("search", query);
-          if (category && category !== "all") params.set("category", category);
-          const queryString = params.toString();
-          router.push(queryString ? `/shop?${queryString}` : "/shop");
+          navigateSearch(value, false);
         }}
       >
         <input
@@ -61,6 +64,28 @@ export default function LiveSearch({
           className="mgk-input mgk-search-input"
         />
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-charcoal-400" />
+        <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+          {value && (
+            <button
+              type="button"
+              onClick={() => {
+                setValue("");
+                navigateSearch("", true);
+              }}
+              aria-label="Clear search"
+              className="mgk-voice-btn"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+          <VoiceSearchButton
+            label="Search jewellery by voice"
+            onTranscript={(transcript) => {
+              setValue(transcript);
+              navigateSearch(transcript, false);
+            }}
+          />
+        </div>
       </form>
     </div>
   );

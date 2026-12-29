@@ -9,6 +9,7 @@ import {
   verifyPhoneOtp,
 } from "../lib/otp";
 import { phoneToSyntheticEmail } from "../lib/otp/provider";
+import { processAutomationEvent } from "../lib/coupons";
 
 const router = Router();
 
@@ -45,6 +46,7 @@ async function sessionForPhone(phoneE164: string, fullName?: string) {
 
   let userId = byPhone?.id as string | undefined;
   let emailForLink = byPhone?.email || syntheticEmail;
+  let isNewUser = false;
 
   if (!userId) {
     const { data: created, error: createErr } = await service.auth.admin.createUser({
@@ -65,6 +67,7 @@ async function sessionForPhone(phoneE164: string, fullName?: string) {
     if (created?.user) {
       userId = created.user.id;
       emailForLink = syntheticEmail;
+      isNewUser = true;
     } else {
       // Auth user already exists for this synthetic email — proceed via magic link
       emailForLink = syntheticEmail;
@@ -121,6 +124,16 @@ async function sessionForPhone(phoneE164: string, fullName?: string) {
   });
   if (verErr || !verified.session) {
     throw new Error(verErr?.message || "Session creation failed after OTP");
+  }
+
+  if (isNewUser && userId) {
+    void processAutomationEvent({
+      triggerEvent: "new_customer",
+      customerId: userId,
+      eventKey: `new_customer:${userId}`,
+    }).catch((err) => {
+      console.error("[coupons] welcome reward trigger failed:", err instanceof Error ? err.message : String(err));
+    });
   }
 
   return { user: verified.user, session: verified.session };
@@ -193,7 +206,15 @@ router.post("/verify-otp", async (req, res, next) => {
         type: body.type || "signup",
       });
       if (error) return res.status(400).json({ error: error.message });
-      if (!data.session) {
+      if (data.user?.id) {
+      void processAutomationEvent({
+        triggerEvent: "new_customer",
+        customerId: data.user.id,
+        eventKey: `new_customer:${data.user.id}`,
+      }).catch(() => null);
+    }
+
+    if (!data.session) {
         return res.status(400).json({ error: "OTP verified but no session created." });
       }
       return res.json({ user: data.user, session: data.session });
@@ -239,6 +260,14 @@ router.post("/signup", async (req, res, next) => {
         });
       }
       return res.status(400).json({ error: smtpHint(error.message) });
+    }
+
+    if (data.user?.id) {
+      void processAutomationEvent({
+        triggerEvent: "new_customer",
+        customerId: data.user.id,
+        eventKey: `new_customer:${data.user.id}`,
+      }).catch(() => null);
     }
 
     if (!data.session) {
@@ -350,6 +379,11 @@ router.patch("/me", requireAuth, async (req, res, next) => {
         full_name: z.string().min(2).max(120).optional(),
         phone: z.string().min(10).max(20).optional(),
         avatar_url: z.string().url().optional(),
+        birth_date: z
+          .string()
+          .regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD format")
+          .optional()
+          .nullable(),
       })
       .parse(req.body);
 
