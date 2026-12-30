@@ -328,9 +328,9 @@ export default function PartnersPage() {
           </h1>
           <p className="text-sm opacity-60">Manage partner applications, referrals, commissions and withdrawals.</p>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        <div className="flex gap-2 flex-nowrap overflow-x-auto max-w-full pb-1 sm:flex-wrap">
           {(["applications", "partners", "withdrawals", "report", "settings"] as const).map((value) => (
-            <button key={value} className={`btn ${tab === value ? "btn-primary" : "btn-ghost"}`} onClick={() => setTab(value)}>
+            <button key={value} className={`btn shrink-0 ${tab === value ? "btn-primary" : "btn-ghost"}`} onClick={() => setTab(value)}>
               {value === "report" ? "Commission Report" : value}
             </button>
           ))}
@@ -342,7 +342,8 @@ export default function PartnersPage() {
 
       {tab === "applications" && (
         <div className="card overflow-x-auto">
-          <table className="table">
+          <div className="table-scroll">
+          <table className="table min-w-[920px]">
             <thead>
               <tr><th>Partner</th><th>Contact</th><th>Channels</th><th>Reach</th><th>Status</th><th>Actions</th></tr>
             </thead>
@@ -369,12 +370,14 @@ export default function PartnersPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
       {tab === "partners" && (
         <div className="card overflow-x-auto">
-          <table className="table">
+          <div className="table-scroll">
+          <table className="table min-w-[920px]">
             <thead>
               <tr>
                 <th>Partner</th><th>Referral code</th><th>Status</th><th>Payment details</th>
@@ -411,6 +414,7 @@ export default function PartnersPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -449,7 +453,8 @@ export default function PartnersPage() {
             </div>
           </div>
 
-          <table className="table">
+          <div className="table-scroll">
+          <table className="table min-w-[920px]">
             <thead>
               <tr>
                 <th>Withdrawal / Partner</th>
@@ -540,6 +545,7 @@ export default function PartnersPage() {
               )}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -560,7 +566,8 @@ export default function PartnersPage() {
           </div>
           <div className="card overflow-x-auto">
             <h2 className="font-semibold text-sm mb-3">Products With Custom Commission Override (Global Default: {report.global_default_rate}%)</h2>
-            <table className="table">
+            <div className="table-scroll">
+          <table className="table min-w-[920px]">
               <thead><tr><th>Product</th><th>SKU</th><th>Selling Price</th><th>Custom Rate</th><th>Est. Earning / Unit</th></tr></thead>
               <tbody>
                 {report.custom_products.length === 0 ? (
@@ -576,11 +583,13 @@ export default function PartnersPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
           <div className="grid lg:grid-cols-2 gap-4">
             <div className="card overflow-x-auto">
               <h2 className="font-semibold text-sm mb-3">Commission by Product</h2>
-              <table className="table">
+              <div className="table-scroll">
+          <table className="table min-w-[460px]">
                 <thead><tr><th>Product</th><th>Units</th><th>Partners</th><th>Commission</th></tr></thead>
                 <tbody>
                   {report.by_product.length === 0 ? <tr><td colSpan={4} className="opacity-60 text-sm">No itemized commission snapshots yet.</td></tr> : report.by_product.map((p) => (
@@ -588,10 +597,12 @@ export default function PartnersPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
             <div className="card overflow-x-auto">
               <h2 className="font-semibold text-sm mb-3">Commission by Partner</h2>
-              <table className="table">
+              <div className="table-scroll">
+          <table className="table min-w-[460px]">
                 <thead><tr><th>Partner</th><th>Orders</th><th>Pending</th><th>Available</th><th>Paid</th></tr></thead>
                 <tbody>
                   {report.by_partner.length === 0 ? <tr><td colSpan={5} className="opacity-60 text-sm">No partner commission records yet.</td></tr> : report.by_partner.map((p) => (
@@ -599,6 +610,7 @@ export default function PartnersPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         </div>

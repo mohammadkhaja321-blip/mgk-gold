@@ -342,7 +342,8 @@ export default function CustomersPage() {
             </button>
           </div>
 
-          <table className="table">
+          <div className="table-scroll">
+          <table className="table min-w-[540px]">
             <thead>
               <tr>
                 <th>User</th>
@@ -368,9 +369,9 @@ export default function CustomersPage() {
                   <td>
                     <span className="badge badge-muted">{c.role}</span>
                   </td>
-                  <td>{c.approx_pretty}</td>
+                  <td className="whitespace-nowrap">{c.approx_pretty}</td>
                   <td>{c.orders_count ?? "—"}</td>
-                  <td>
+                  <td className="whitespace-nowrap">
                     <button className="btn btn-ghost" onClick={() => openUser(c.id)}>
                       Manage
                     </button>
@@ -386,6 +387,7 @@ export default function CustomersPage() {
               )}
             </tbody>
           </table>
+          </div>
         </div>
 
         <div className="card">

@@ -222,9 +222,10 @@ export default function InventoryPage() {
         </div>
       </form>
 
-      <div className="card mb-6 overflow-x-auto">
+      <div className="card mb-6">
         <h2 className="font-semibold mb-3">Current stock breakdown</h2>
-        <table className="table">
+        <div className="table-scroll">
+        <table className="table min-w-[600px]">
           <thead>
             <tr>
               <th>Product</th>
@@ -263,13 +264,14 @@ export default function InventoryPage() {
             })}
           </tbody>
         </table>
+        </div>
       </div>
 
-      <div className="card mb-6 overflow-x-auto">
+      <div className="card mb-6">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h2 className="font-semibold">Inventory reservations</h2>
           <select
-            className="field w-auto"
+            className="field w-full sm:w-auto"
             value={resFilter}
             onChange={(e) => {
               setResFilter(e.target.value);
@@ -283,7 +285,8 @@ export default function InventoryPage() {
             <option value="EXPIRED">EXPIRED</option>
           </select>
         </div>
-        <table className="table">
+        <div className="table-scroll">
+        <table className="table min-w-[700px]">
           <thead>
             <tr>
               <th>Order</th>
@@ -336,11 +339,13 @@ export default function InventoryPage() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
-      <div className="card overflow-x-auto">
+      <div className="card">
         <h2 className="font-semibold mb-3">Recent inventory audit log</h2>
-        <table className="table">
+        <div className="table-scroll">
+        <table className="table min-w-[600px]">
           <thead>
             <tr>
               <th>Product</th>
@@ -366,6 +371,7 @@ export default function InventoryPage() {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
     </AdminShell>
   );

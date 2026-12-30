@@ -169,7 +169,7 @@ export default function DiscountsPage() {
         )}
 
         {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-1.5 border-b pb-3" style={{ borderColor: "#e4e0d6" }}>
+        <div className="flex flex-nowrap overflow-x-auto gap-1.5 border-b pb-3 sm:flex-wrap" style={{ borderColor: "#e4e0d6" }}>
           {TABS.map((t) => (
             <button
               key={t.key}
@@ -178,7 +178,7 @@ export default function DiscountsPage() {
                 if (t.key !== "create") setEditing(null);
                 setTab(t.key);
               }}
-              className="text-xs font-semibold px-3.5 py-2 rounded-xl transition"
+              className="text-xs font-semibold px-3.5 py-2 rounded-xl transition whitespace-nowrap shrink-0"
               style={{
                 background: tab === t.key ? "#161b24" : "#fff",
                 color: tab === t.key ? "#f3e6c4" : "#434e60",
@@ -193,17 +193,17 @@ export default function DiscountsPage() {
         {tab === "overview" && <OverviewTab onSchemaMissing={setSchemaMissing} />}
 
         {tab === "coupons" && (
-          <div className="card space-y-4 overflow-x-auto">
+          <div className="card space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 w-full sm:w-auto">
                 <input
-                  className="field py-1.5 text-xs w-56"
+                  className="field py-1.5 text-xs w-full sm:w-56"
                   placeholder="Search code or name…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
                 <select
-                  className="field py-1.5 text-xs w-36"
+                  className="field py-1.5 text-xs w-full sm:w-36"
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value)}
                 >
@@ -230,7 +230,8 @@ export default function DiscountsPage() {
               )}
             </div>
 
-            <table className="table">
+            <div className="table-scroll">
+            <table className="table min-w-[780px]">
               <thead>
                 <tr>
                   <th className="w-8">
@@ -309,6 +310,7 @@ export default function DiscountsPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 

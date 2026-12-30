@@ -97,69 +97,73 @@ export default function DashboardPage() {
                   )}
                 </div>
               </div>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Product</th>
-                    <th>SKU</th>
-                    <th>Available</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.lowStock.slice(0, 8).map((p) => {
-                    const avail = p.available_stock ?? p.stock_quantity;
-                    const reserved = p.reserved_stock ?? 0;
-                    return (
-                      <tr key={p.id}>
-                        <td>{p.name}</td>
-                        <td>{p.sku}</td>
-                        <td>
-                          <span className={`badge ${avail <= 0 ? "badge-danger" : "badge-warn"}`}>
-                            {avail}
-                          </span>
-                          {reserved > 0 && (
-                            <span className="text-xs opacity-50 ml-1">({reserved} rsv)</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {data.lowStock.length === 0 && (
+              <div className="table-scroll">
+                <table className="table min-w-[420px]">
+                  <thead>
                     <tr>
-                      <td colSpan={3} className="opacity-50">All stock healthy</td>
+                      <th>Product</th>
+                      <th>SKU</th>
+                      <th>Available</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {data.lowStock.slice(0, 8).map((p) => {
+                      const avail = p.available_stock ?? p.stock_quantity;
+                      const reserved = p.reserved_stock ?? 0;
+                      return (
+                        <tr key={p.id}>
+                          <td>{p.name}</td>
+                          <td className="whitespace-nowrap">{p.sku}</td>
+                          <td className="whitespace-nowrap">
+                            <span className={`badge ${avail <= 0 ? "badge-danger" : "badge-warn"}`}>
+                              {avail}
+                            </span>
+                            {reserved > 0 && (
+                              <span className="text-xs opacity-50 ml-1">({reserved} rsv)</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {data.lowStock.length === 0 && (
+                      <tr>
+                        <td colSpan={3} className="opacity-50">All stock healthy</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             <div className="card">
               <h2 className="font-semibold mb-3">Recent orders</h2>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Order</th>
-                    <th>Status</th>
-                    <th>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.recentOrders.map((o) => (
-                    <tr key={o.id}>
-                      <td>{o.order_number}</td>
-                      <td>
-                        <span className="badge badge-muted">{o.status}</span>
-                      </td>
-                      <td>{formatINR(Number(o.total))}</td>
-                    </tr>
-                  ))}
-                  {data.recentOrders.length === 0 && (
+              <div className="table-scroll">
+                <table className="table min-w-[420px]">
+                  <thead>
                     <tr>
-                      <td colSpan={3} className="opacity-50">No orders yet</td>
+                      <th>Order</th>
+                      <th>Status</th>
+                      <th>Total</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {data.recentOrders.map((o) => (
+                      <tr key={o.id}>
+                        <td className="whitespace-nowrap">{o.order_number}</td>
+                        <td>
+                          <span className="badge badge-muted">{o.status}</span>
+                        </td>
+                        <td className="whitespace-nowrap">{formatINR(Number(o.total))}</td>
+                      </tr>
+                    ))}
+                    {data.recentOrders.length === 0 && (
+                      <tr>
+                        <td colSpan={3} className="opacity-50">No orders yet</td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </>

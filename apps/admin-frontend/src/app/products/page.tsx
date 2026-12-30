@@ -330,7 +330,7 @@ export default function ProductsPage() {
             onChange={(e) => setSearch(e.target.value)}
           />
           <select
-            className="field w-44"
+            className="field w-full sm:w-44"
             value={commissionFilter}
             onChange={(e) => {
               const next = e.target.value as "" | "default" | "custom";
@@ -347,7 +347,8 @@ export default function ProductsPage() {
           </button>
         </div>
 
-        <table className="table">
+        <div className="table-scroll">
+        <table className="table min-w-[820px]">
           <thead>
             <tr>
               <th>Name</th>
@@ -417,6 +418,7 @@ export default function ProductsPage() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
     </AdminShell>
   );

@@ -169,36 +169,38 @@ export default function CollectionsAdminPage() {
       </div>
 
       <div className="card">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Slug</th>
-              <th>Status</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
-                <td>{c.slug}</td>
-                <td>
-                  <span className={`badge ${c.is_active ? "badge-ok" : "badge-muted"}`}>
-                    {c.is_active ? "Active" : "Inactive"}
-                  </span>
-                </td>
-                <td>
-                  {c.is_active && (
-                    <button className="btn btn-danger" onClick={() => deactivate(c.id)}>
-                      Deactivate
-                    </button>
-                  )}
-                </td>
+        <div className="table-scroll">
+          <table className="table min-w-[520px]">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Slug</th>
+                <th>Status</th>
+                <th></th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.id}>
+                  <td className="whitespace-nowrap">{c.name}</td>
+                  <td className="whitespace-nowrap">{c.slug}</td>
+                  <td>
+                    <span className={`badge ${c.is_active ? "badge-ok" : "badge-muted"}`}>
+                      {c.is_active ? "Active" : "Inactive"}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap">
+                    {c.is_active && (
+                      <button className="btn btn-danger" onClick={() => deactivate(c.id)}>
+                        Deactivate
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </AdminShell>
   );
