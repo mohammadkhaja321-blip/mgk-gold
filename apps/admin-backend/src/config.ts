@@ -55,13 +55,53 @@ function loadCentralUrls(): AppUrlsConfig {
   }
 }
 
+function sanitizeEnvValue(value: string | undefined): string {
+  if (!value) return "";
+  let cleaned = value.trim();
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildCorsWildcardRegexes(envValue: string | undefined): RegExp[] {
+  const regexes: RegExp[] = [];
+  for (const rawPart of (envValue || "").split(",")) {
+    const pattern = normalizeOrigin(sanitizeEnvValue(rawPart));
+    if (!pattern.includes("*") || !pattern.startsWith("https://")) continue;
+    const hostPart = pattern.slice("https://".length);
+    if (hostPart.includes("/")) continue;
+    const labels = hostPart.split(".");
+    // Require a concrete domain suffix (at least 3 labels total, no wildcard in last 2 labels,
+    // and not a bare "*.vercel.app" wildcard).
+    if (labels.length < 3) continue;
+    if (labels[labels.length - 1].includes("*") || labels[labels.length - 2].includes("*")) continue;
+    const withoutWildcard = labels.filter((l) => l !== "*");
+    if (withoutWildcard.length < 2) continue;
+    const isBareSingleSubdomain =
+      labels[0] === "*" && labels.slice(1).join(".") === "vercel.app";
+    if (isBareSingleSubdomain) continue;
+    const expr = "^https://" + hostPart.split("*").map(escapeRegExp).join("[a-z0-9-]+") + "$";
+    regexes.push(new RegExp(expr, "i"));
+  }
+  return regexes;
+}
+
 function buildCorsOrigins(envValue: string | undefined, key: keyof EnvUrls, fallback: string): string[] {
   const urls = loadCentralUrls();
   const seen = new Set<string>();
   const add = (value: string | undefined) => {
     if (!value) return;
-    const normalized = normalizeOrigin(value);
-    if (normalized) seen.add(normalized);
+    const normalized = normalizeOrigin(sanitizeEnvValue(value));
+    if (normalized && !normalized.includes("*")) seen.add(normalized);
   };
 
   for (const part of (envValue || "").split(",")) {
@@ -76,7 +116,7 @@ function buildCorsOrigins(envValue: string | undefined, key: keyof EnvUrls, fall
 }
 
 function required(name: string): string {
-  const value = process.env[name];
+  const value = sanitizeEnvValue(process.env[name]);
   if (!value) {
     console.warn(`[config] Missing env: ${name}`);
     return "";
@@ -105,7 +145,8 @@ function parseCloudinaryUrl(rawUrl: string | undefined): {
   }
 }
 
-const parsedCloudinaryUrl = parseCloudinaryUrl(process.env.CLOUDINARY_URL);
+const parsedCloudinaryUrl = parseCloudinaryUrl(sanitizeEnvValue(process.env.CLOUDINARY_URL));
+const corsWildcardRegexes = buildCorsWildcardRegexes(process.env.CORS_ORIGIN);
 
 export const config = {
   port: Number(process.env.PORT || 4100),
@@ -119,13 +160,57 @@ export const config = {
     "http://localhost:3001"
   ),
   cloudinaryCloudName:
-    process.env.CLOUDINARY_CLOUD_NAME || parsedCloudinaryUrl.cloudName || "",
+    sanitizeEnvValue(process.env.CLOUDINARY_CLOUD_NAME) || parsedCloudinaryUrl.cloudName || "",
   cloudinaryApiKey:
-    process.env.CLOUDINARY_API_KEY || parsedCloudinaryUrl.apiKey || "",
+    sanitizeEnvValue(process.env.CLOUDINARY_API_KEY) || parsedCloudinaryUrl.apiKey || "",
   cloudinaryApiSecret:
-    process.env.CLOUDINARY_API_SECRET || parsedCloudinaryUrl.apiSecret || "",
+    sanitizeEnvValue(process.env.CLOUDINARY_API_SECRET) || parsedCloudinaryUrl.apiSecret || "",
   cloudinaryUploadPreset:
-    process.env.CLOUDINARY_UPLOAD_PRESET || "ecommerce_products",
+    sanitizeEnvValue(process.env.CLOUDINARY_UPLOAD_PRESET) || "ecommerce_products",
   cloudinaryAssetFolder:
-    process.env.CLOUDINARY_ASSET_FOLDER || "ecommerce/products",
+    sanitizeEnvValue(process.env.CLOUDINARY_ASSET_FOLDER) || "ecommerce/products",
 };
+
+export function isAllowedCorsOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  const normalized = normalizeOrigin(origin);
+  if (config.corsOrigin.includes(normalized)) return true;
+  return corsWildcardRegexes.some((re) => re.test(normalized));
+}
+
+export function getRawSupabaseEnvDiagnostics() {
+  const rawUrl = process.env.SUPABASE_URL ?? "";
+  const rawAnon = process.env.SUPABASE_ANON_KEY ?? "";
+  const rawService = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  const hasWrappingQuotes = (v: string) =>
+    v.trim().length >= 2 &&
+    ((v.trim().startsWith('"') && v.trim().endsWith('"')) ||
+      (v.trim().startsWith("'") && v.trim().endsWith("'")));
+  let urlProtocol = "empty";
+  let urlValid = false;
+  if (config.supabaseUrl) {
+    try {
+      const parsed = new URL(config.supabaseUrl);
+      urlProtocol = parsed.protocol;
+      urlValid = parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      urlProtocol = "invalid";
+    }
+  }
+  return {
+    nodeVersion: process.version,
+    urlValid,
+    urlProtocol,
+    urlLength: config.supabaseUrl.length,
+    rawUrlHadQuotes: hasWrappingQuotes(rawUrl),
+    rawUrlHadWhitespace: rawUrl !== rawUrl.trim(),
+    anonKeyLength: config.supabaseAnonKey.length,
+    anonKeyIsJwt: config.supabaseAnonKey.split(".").length === 3,
+    anonKeyIsPublishable: config.supabaseAnonKey.startsWith("sb_"),
+    rawAnonHadQuotes: hasWrappingQuotes(rawAnon),
+    serviceKeyLength: config.supabaseServiceRoleKey.length,
+    serviceKeyIsJwt: config.supabaseServiceRoleKey.split(".").length === 3,
+    serviceKeyIsSecret: config.supabaseServiceRoleKey.startsWith("sb_"),
+    rawServiceHadQuotes: hasWrappingQuotes(rawService),
+  };
+}

@@ -45,13 +45,16 @@ Each of the four applications deploys independently and connects to the **same S
   - `OTP_MODE=production`, `SMSLOCAL_*`
 - **Webhook:** Subscribe Razorpay webhook (`https://mgk-customer-backend.onrender.com/api/payments/webhook`) to `payment.captured`, `payment.failed`, and `refund.processed`.
 
-## 4. Admin Backend — AWS (ECS / App Runner / EC2)
+## 4. Admin Backend — Render / AWS (ECS / App Runner / EC2)
 
-- **Docker context:** `apps/admin-backend`
-- **Dockerfile:** `apps/admin-backend/Dockerfile`
-- **Port:** `4100` (health check: `GET /health`)
+- **Root Directory (Render):** `apps/admin-backend`
+- **Docker context:** `apps/admin-backend` (`apps/admin-backend/Dockerfile`, Node `22-alpine`)
+- **Build Command (Render, if not Docker):** `npm ci && npm run build`
+- **Start Command (Render, if not Docker):** `npm start`
+- **Port:** `4100` (Render overrides with `PORT`) · **Health check:** `GET /health` (`GET /health?check=db` for DB diagnostics)
+- **Outbound IP Ranges (Render — whitelist in Supabase if using Network Restrictions):** `74.220.52.0/24`, `74.220.60.0/24`
 - **Required Env Vars:**
-  - `PORT=4100`, `NODE_ENV=production`
+  - `NODE_ENV=production`
   - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
-  - `CORS_ORIGIN` (production admin frontend origin only)
-  - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_UPLOAD_PRESET=ecommerce_products`, `CLOUDINARY_ASSET_FOLDER=ecommerce/products`
+  - `CORS_ORIGIN` (production admin frontend origin, plus optional Vercel preview wildcard like `https://<admin-project>-*-<team>.vercel.app`, comma-separated)
+  - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_UPLOAD_PRESET=ecommerce_products`, `CLOUDINARY_ASSET_FOLDER=ecommerce/products` (or `CLOUDINARY_URL`)
