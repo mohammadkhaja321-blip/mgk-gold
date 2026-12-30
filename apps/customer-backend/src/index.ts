@@ -2,7 +2,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
-import { config, getRawSupabaseEnvDiagnostics } from "./config";
+import { config, getRawSupabaseEnvDiagnostics, isAllowedCorsOrigin } from "./config";
 import { createAnonClient } from "./lib/supabase";
 import { errorHandler, notFound } from "./middleware/error";
 import { optionalAuth } from "./middleware/auth";
@@ -28,7 +28,9 @@ const app = express();
 app.use(helmet());
 app.use(
   cors({
-    origin: config.corsOrigin,
+    origin: (origin, callback) => {
+      callback(null, isAllowedCorsOrigin(origin));
+    },
     credentials: true,
   })
 );

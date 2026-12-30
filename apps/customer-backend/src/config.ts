@@ -75,6 +75,16 @@ function buildCorsOrigins(envValue: string | undefined, key: keyof EnvUrls, fall
   return [...seen];
 }
 
+const VERCEL_CUSTOMER_PREVIEW_RE =
+  /^https:\/\/mgk-gold-[a-z0-9-]+-mgk-gold\.vercel\.app$/;
+
+export function isAllowedCorsOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  const normalized = normalizeOrigin(origin);
+  if (config.corsOrigin.includes(normalized)) return true;
+  return VERCEL_CUSTOMER_PREVIEW_RE.test(normalized);
+}
+
 function sanitizeEnvValue(value: string | undefined): string {
   if (!value) return "";
   let cleaned = value.trim();
