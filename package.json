@@ -3,10 +3,6 @@
   "version": "1.0.0",
   "private": true,
   "description": "MGK Gold Covering e-commerce monorepo — customer storefront, customer API, admin panel, admin API, and shared packages",
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
   "scripts": {
     "dev:customer-frontend": "npm --prefix apps/customer-frontend run dev",
     "dev:customer-backend": "npm --prefix apps/customer-backend run dev",
