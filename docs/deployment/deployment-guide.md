@@ -23,19 +23,27 @@ Each of the four applications deploys independently and connects to the **same S
   - `NEXT_PUBLIC_ADMIN_API_URL` (AWS admin backend URL)
   - `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME`
 
-## 3. Customer Backend — AWS (ECS / App Runner / EC2)
+## 3. Customer Backend — Render (Current Production) / AWS
 
-- **Docker context:** `apps/customer-backend`
-- **Dockerfile:** `apps/customer-backend/Dockerfile`
-- **Port:** `4000` (health check: `GET /health`)
+- **Live URL:** `https://mgk-customer-backend.onrender.com`
+- **Production Frontend Origin:** `https://mgk-gold.vercel.app`
+- **Root Directory (Render):** `apps/customer-backend`
+- **Build Command (Render):** `npm ci && npm run build`
+- **Start Command (Render):** `npm start`
+- **Docker context (AWS alternative):** `apps/customer-backend` (`Dockerfile`)
+- **Health check:** `GET /health`
+- **Outbound IP Ranges (Whitelist in Supabase → Project Settings → Database → Network Restrictions):**
+  - `74.220.52.0/24`
+  - `74.220.60.0/24`
 - **Required Env Vars:**
-  - `PORT=4000`, `NODE_ENV=production`
+  - `NODE_ENV=production`
   - `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
-  - `CORS_ORIGIN` (comma-separated production customer frontend origins)
+  - `CORS_ORIGIN=https://mgk-gold.vercel.app` (plus any custom domains, comma-separated)
   - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`
+  - `GOOGLE_MAPS_API_KEY` *(optional; falls back to OpenStreetMap Nominatim + Photon if unset/unbilled)*
   - `RESERVATION_TTL_MINUTES=10`, `RESERVATION_SWEEP_INTERVAL_MS=30000`
   - `OTP_MODE=production`, `SMSLOCAL_*`
-- **Webhook:** Subscribe Razorpay webhook (`https://<customer-api>/api/payments/webhook`) to `payment.captured`, `payment.failed`, and `refund.processed`.
+- **Webhook:** Subscribe Razorpay webhook (`https://mgk-customer-backend.onrender.com/api/payments/webhook`) to `payment.captured`, `payment.failed`, and `refund.processed`.
 
 ## 4. Admin Backend — AWS (ECS / App Runner / EC2)
 

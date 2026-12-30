@@ -46,6 +46,14 @@ app.get("/health", (_req, res) => {
     service: "mgk-customer-backend",
     env: config.nodeEnv,
     timestamp: new Date().toISOString(),
+    checks: {
+      supabaseConfigured: Boolean(
+        config.supabaseUrl && config.supabaseAnonKey && config.supabaseServiceRoleKey
+      ),
+      razorpayConfigured: Boolean(config.razorpayKeyId && config.razorpayKeySecret),
+      googleMapsConfigured: Boolean(process.env.GOOGLE_MAPS_API_KEY),
+      corsOriginsCount: config.corsOrigin.length,
+    },
   });
 });
 

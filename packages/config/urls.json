@@ -12,9 +12,9 @@
     "adminBackend": "https://f7w0l1t5-4100.inc1.devtunnels.ms"
   },
   "live": {
-    "customerFrontend": "",
+    "customerFrontend": "https://mgk-gold.vercel.app",
     "adminFrontend": "",
-    "customerBackend": "",
+    "customerBackend": "https://mgk-customer-backend.onrender.com",
     "adminBackend": ""
   }
 }
