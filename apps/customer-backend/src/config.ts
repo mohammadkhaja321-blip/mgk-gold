@@ -75,13 +75,63 @@ function buildCorsOrigins(envValue: string | undefined, key: keyof EnvUrls, fall
   return [...seen];
 }
 
+function sanitizeEnvValue(value: string | undefined): string {
+  if (!value) return "";
+  let cleaned = value.trim();
+  if (
+    cleaned.length >= 2 &&
+    ((cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
+
 function required(name: string): string {
-  const value = process.env[name];
+  const value = sanitizeEnvValue(process.env[name]);
   if (!value) {
     console.warn(`[config] Missing env: ${name}`);
     return "";
   }
   return value;
+}
+
+export function getRawSupabaseEnvDiagnostics() {
+  const rawUrl = process.env.SUPABASE_URL ?? "";
+  const rawAnon = process.env.SUPABASE_ANON_KEY ?? "";
+  const rawService = process.env.SUPABASE_SERVICE_ROLE_KEY ?? "";
+  const hasWrappingQuotes = (v: string) =>
+    v.trim().length >= 2 &&
+    ((v.trim().startsWith('"') && v.trim().endsWith('"')) ||
+      (v.trim().startsWith("'") && v.trim().endsWith("'")));
+  let urlProtocol = "empty";
+  let urlValid = false;
+  if (config.supabaseUrl) {
+    try {
+      const parsed = new URL(config.supabaseUrl);
+      urlProtocol = parsed.protocol;
+      urlValid = parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+      urlProtocol = "invalid";
+    }
+  }
+  return {
+    nodeVersion: process.version,
+    urlValid,
+    urlProtocol,
+    urlLength: config.supabaseUrl.length,
+    rawUrlHadQuotes: hasWrappingQuotes(rawUrl),
+    rawUrlHadWhitespace: rawUrl !== rawUrl.trim(),
+    anonKeyLength: config.supabaseAnonKey.length,
+    anonKeyIsJwt: config.supabaseAnonKey.split(".").length === 3,
+    anonKeyIsPublishable: config.supabaseAnonKey.startsWith("sb_"),
+    rawAnonHadQuotes: hasWrappingQuotes(rawAnon),
+    serviceKeyLength: config.supabaseServiceRoleKey.length,
+    serviceKeyIsJwt: config.supabaseServiceRoleKey.split(".").length === 3,
+    serviceKeyIsSecret: config.supabaseServiceRoleKey.startsWith("sb_"),
+    rawServiceHadQuotes: hasWrappingQuotes(rawService),
+  };
 }
 
 export const config = {
