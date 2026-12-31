@@ -4,7 +4,7 @@ import { FileText, Mail, Phone } from "lucide-react";
 
 const brandName = process.env.NEXT_PUBLIC_STORE_NAME?.trim() || "MGK Gold Covering";
 const supportEmail =
-  process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "mgkgoldcovering@gmail.com";
+  process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "mgkgoldcovering.help@gmail.com";
 const supportPhone = process.env.NEXT_PUBLIC_SUPPORT_PHONE?.trim() || "8341529341";
 const lastUpdated = "31 December 2026";
 

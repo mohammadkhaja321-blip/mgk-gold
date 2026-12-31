@@ -44,8 +44,8 @@ export default function ContactPage() {
               {
                 icon: Mail,
                 title: "Email",
-                content: "mgkgoldcovering@gmail.com",
-                href: "mailto:mgkgoldcovering@gmail.com",
+                content: "mgkgoldcovering.help@gmail.com",
+                href: "mailto:mgkgoldcovering.help@gmail.com",
                 sub: "We reply within 24 hours",
               },
               {

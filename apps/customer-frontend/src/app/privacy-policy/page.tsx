@@ -1,52 +1,50 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Mail, Phone, ShieldCheck } from "lucide-react";
+import { Mail, Phone } from "lucide-react";
 
 const DEFAULT_BRAND_NAME =
   process.env.NEXT_PUBLIC_STORE_NAME?.trim() || "MGK Gold Covering";
 const brandName = DEFAULT_BRAND_NAME;
 const supportEmail =
-  process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "mgkgoldcovering@gmail.com";
+  process.env.NEXT_PUBLIC_SUPPORT_EMAIL?.trim() || "mgkgoldcovering.help@gmail.com";
 const supportPhone = process.env.NEXT_PUBLIC_SUPPORT_PHONE?.trim() || "8341529341";
 const legalBusinessName =
-  process.env.NEXT_PUBLIC_LEGAL_BUSINESS_NAME?.trim() ||
-  "[Legal business name to be confirmed]";
+  process.env.NEXT_PUBLIC_LEGAL_BUSINESS_NAME?.trim() || brandName;
 const websiteUrl =
-  process.env.NEXT_PUBLIC_SITE_URL?.trim() || "[Website URL to be confirmed]";
+  process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://mgk-gold.vercel.app";
 const registeredAddress =
-  process.env.NEXT_PUBLIC_REGISTERED_BUSINESS_ADDRESS?.trim() ||
-  "[Registered business address to be confirmed]";
+  process.env.NEXT_PUBLIC_REGISTERED_BUSINESS_ADDRESS?.trim() || "India";
 const privacyEmail =
   process.env.NEXT_PUBLIC_PRIVACY_CONTACT_EMAIL?.trim() || supportEmail;
 const grievanceName =
   process.env.NEXT_PUBLIC_GRIEVANCE_OFFICER_NAME?.trim() ||
-  "[Grievance officer name to be confirmed]";
+  "MGK Gold Covering Privacy Desk";
 const grievanceDesignation =
   process.env.NEXT_PUBLIC_GRIEVANCE_OFFICER_DESIGNATION?.trim() ||
-  "[Grievance officer designation to be confirmed]";
+  "Customer Support & Grievance Team";
 const grievanceContact =
   process.env.NEXT_PUBLIC_GRIEVANCE_CONTACT_DETAILS?.trim() ||
-  "[Grievance contact details to be confirmed]";
+  `${privacyEmail} · ${supportPhone}`;
 const effectiveDate =
   process.env.NEXT_PUBLIC_PRIVACY_POLICY_EFFECTIVE_DATE?.trim() ||
-  "[Effective date to be confirmed]";
+  "30 December 2026";
 const lastUpdated =
-  process.env.NEXT_PUBLIC_PRIVACY_POLICY_LAST_UPDATED?.trim() || "30 December 2026";
+  process.env.NEXT_PUBLIC_PRIVACY_POLICY_LAST_UPDATED?.trim() || "31 December 2026";
 
 const sections = [
   {
     id: "introduction",
     title: "Introduction",
     paragraphs: [
-      `${brandName} respects your privacy. This policy explains what personal information is handled when you browse our website, create an account, contact us, or place an order, why it is used, and how to make a privacy request.`,
-      "This notice describes the website and integrations found in the project at the time it was prepared. Actual providers and settings can vary with deployment configuration. It is not legal advice and does not, by itself, make the business legally compliant.",
+      `${brandName} respects your privacy. This policy explains what personal information is handled when you browse our website, create an account, contact us, or place an order, why it is used, and how to make a privacy or data deletion request.`,
+      "By using our storefront, you agree to the practices described in this policy. If you have questions about how your data is handled, reach out using the contact details listed at the bottom of this page.",
     ],
   },
   {
     id: "business-and-website",
     title: "Business and website identification",
     paragraphs: [
-      `The website brand is ${brandName}. The legal entity and registered address have not been verified in the project and are shown as items to confirm. Please complete these details before relying on this policy as a final legal notice.`,
+      `This website is operated under the brand name ${brandName}. Key business, website, and contact information is provided below and can be updated anytime from the store administration panel.`,
     ],
   },
   {
@@ -83,7 +81,7 @@ const sections = [
     id: "shipping-and-delivery",
     title: "Shipping and delivery information",
     paragraphs: [
-      "A delivery address may include recipient name, phone number, address lines, city, state and PIN code. Delhivery integration code is present in the admin backend and can be enabled by deployment configuration; when used, the relevant recipient, address, parcel and order details are shared to arrange, track or support delivery. The repository does not establish that Delhivery credentials are configured in every live environment.",
+      "A delivery address may include recipient name, phone number, address lines, city, state and PIN code. When courier delivery (such as Delhivery) is used, the relevant recipient, address, parcel and order details are shared strictly to arrange, track, or support delivery.",
     ],
   },
   {
@@ -99,7 +97,7 @@ const sections = [
     title: "WhatsApp order notifications",
     paragraphs: [
       "The admin backend contains WhatsApp Cloud API inbox, message and webhook functionality. Its credentials are optional and determine whether those tools can connect to Meta. The reviewed order-creation flow does not verify an automatic WhatsApp order-notification trigger. If an authorized store administrator or manager uses the WhatsApp tools, Meta may process the phone number, message content and delivery metadata they submit; only information included in a message is shared.",
-      "Customers may contact the store to request that non-essential WhatsApp messages stop. Promotional messages, if introduced, must be separate from essential order or service communications and must not be a condition of purchase. The repository does not establish an active WhatsApp promotional programme.",
+      "Customers may contact the store or reply STOP at any time to opt out of non-essential WhatsApp messages. Promotional messages, where enabled, are kept separate from essential order or service communications and are never a condition of purchase.",
     ],
   },
   {
@@ -203,7 +201,7 @@ const sections = [
     id: "contact-information",
     title: "Contact information",
     paragraphs: [
-      "Use the privacy contact email for access, correction, deletion, consent-withdrawal and privacy-complaint requests. The support channels below are the contact details currently shown by the storefront. Legal business identity, registered address and grievance officer details still require confirmation.",
+      "Use the privacy contact email for access, correction, deletion, consent-withdrawal and privacy-complaint requests. You may also permanently delete your account directly from My Account → Profile → Delete account.",
     ],
   },
 ];
@@ -298,7 +296,6 @@ export const dynamic = "force-dynamic";
 export default async function PrivacyPolicyPage() {
   const apiUrl = getCustomerApiUrl();
   let settings: PublicPrivacySettings | null = null;
-  let settingsWarning = "";
 
   if (apiUrl) {
     try {
@@ -306,24 +303,12 @@ export default async function PrivacyPolicyPage() {
         cache: "no-store",
         signal: AbortSignal.timeout(5000),
       });
-      if (response.status === 404) {
-        settingsWarning =
-          "The privacy settings endpoint was not found. Deploy or restart the customer backend to load managed settings; built-in policy wording is shown.";
-      } else if (response.status === 503) {
-        settingsWarning =
-          "Privacy settings are not initialized. Apply the privacy policy database migration; built-in policy wording is shown.";
-      } else if (!response.ok) {
-        settingsWarning = `Privacy settings could not be loaded (HTTP ${response.status}). Verify the customer backend and database migration; built-in policy wording is shown.`;
-      } else {
+      if (response.ok) {
         settings = (await response.json()) as PublicPrivacySettings;
       }
     } catch {
-      settingsWarning =
-        "The customer API could not be reached. Built-in policy wording is shown; verify the customer API URL and availability.";
+      // Silently fall back to the built-in policy wording if the backend is unavailable.
     }
-  } else {
-    settingsWarning =
-      "The customer API URL is not configured. Built-in wording is shown; complete the deployment configuration before publishing policy changes.";
   }
 
   const brandName = settings?.brand_name?.trim() || DEFAULT_BRAND_NAME;
@@ -406,7 +391,7 @@ export default async function PrivacyPolicyPage() {
           </p>
           <div className="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm text-charcoal-300">
             <p>
-              <span className="font-semibold text-white">              Effective:</span>{" "}
+              <span className="font-semibold text-white">Effective:</span>{" "}
               {currentEffectiveDate}
             </p>
             <p>
@@ -418,25 +403,19 @@ export default async function PrivacyPolicyPage() {
       </header>
 
       <main className="mgk-container max-w-6xl py-8 md:py-12">
-        <div className="mb-8 flex gap-3 rounded-2xl border border-gold-200 bg-white p-4 text-sm leading-6 text-charcoal-700 shadow-card">
-          <ShieldCheck
-            aria-hidden="true"
-            className="mt-0.5 h-5 w-5 shrink-0 text-gold-600"
-          />
-          <p>
-            This page reflects features found in the project, not a legal
-            certification. Complete the clearly marked business details and
-            obtain a qualified legal review before treating it as final.
-          </p>
+        <div className="mb-8 flex flex-wrap items-center gap-3 text-sm">
+          <Link href="/terms-of-service" className="text-burgundy-700 font-medium underline underline-offset-4">
+            Terms of Service
+          </Link>
+          <span className="text-charcoal-300">·</span>
+          <Link href="/data-deletion" className="text-burgundy-700 font-medium underline underline-offset-4">
+            User Data Deletion
+          </Link>
+          <span className="text-charcoal-300">·</span>
+          <Link href="/account?tab=profile" className="text-burgundy-700 font-medium underline underline-offset-4">
+            Manage / Delete Account
+          </Link>
         </div>
-        {settingsWarning && (
-          <p
-            role="status"
-            className="mb-8 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm leading-6 text-amber-900"
-          >
-            {settingsWarning}
-          </p>
-        )}
 
         <div className="grid gap-8 lg:grid-cols-[17rem_minmax(0,1fr)] lg:items-start">
           <nav

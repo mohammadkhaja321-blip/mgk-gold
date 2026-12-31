@@ -66,11 +66,11 @@ export default function MGKFooter() {
                 <span>8341529341</span>
               </a>
               <a
-                href="mailto:mgkgoldcovering@gmail.com"
+                href="mailto:mgkgoldcovering.help@gmail.com"
                 className="flex min-h-11 items-center gap-3 text-sm text-charcoal-200 hover:text-gold-300 transition-colors"
               >
                 <Mail className="w-4 h-4 text-gold-500" />
-                <span>mgkgoldcovering@gmail.com</span>
+                <span>mgkgoldcovering.help@gmail.com</span>
               </a>
               <a
                 href="https://wa.me/918341529341"
