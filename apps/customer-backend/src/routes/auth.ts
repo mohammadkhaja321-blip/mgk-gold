@@ -405,4 +405,139 @@ router.patch("/me", requireAuth, async (req, res, next) => {
   }
 });
 
+// ─── Permanent Account & Personal Data Deletion (Meta Compliance) ─────────
+
+router.delete("/account", requireAuth, async (req, res, next) => {
+  try {
+    const parsed = z
+      .object({
+        confirm: z.literal("DELETE"),
+      })
+      .safeParse(req.body || {});
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Type "DELETE" to confirm permanent account deletion.',
+      });
+    }
+
+    const userId = req.user!.id;
+    const service = createServiceClient();
+
+    // Prevent accidental deletion of store admin/manager accounts via customer endpoint
+    const { data: profile } = await service
+      .from("profiles")
+      .select("id, role, phone, email")
+      .eq("id", userId)
+      .maybeSingle();
+
+    if (profile?.role === "admin" || profile?.role === "manager") {
+      return res.status(403).json({
+        error: "Admin and manager accounts cannot be deleted from the customer portal.",
+      });
+    }
+
+    const phone = typeof profile?.phone === "string" ? profile.phone : null;
+
+    // Helper: ignore errors for optional/unmigrated tables so deletion completes reliably
+    const bestEffort = async (fn: () => PromiseLike<unknown>) => {
+      try {
+        await fn();
+      } catch {
+        // Optional table may not be migrated yet in every environment
+      }
+    };
+
+    // 1. Delete cart & cart items
+    const { data: carts } = await service.from("carts").select("id").eq("user_id", userId);
+    const cartIds = (carts || []).map((c) => c.id);
+    if (cartIds.length > 0) {
+      await bestEffort(() => service.from("cart_items").delete().in("cart_id", cartIds));
+    }
+    await bestEffort(() => service.from("carts").delete().eq("user_id", userId));
+
+    // 2. Delete wishlist & wishlist items
+    const { data: wishlists } = await service.from("wishlists").select("id").eq("user_id", userId);
+    const wishlistIds = (wishlists || []).map((w) => w.id);
+    if (wishlistIds.length > 0) {
+      await bestEffort(() =>
+        service.from("wishlist_items").delete().in("wishlist_id", wishlistIds)
+      );
+    }
+    await bestEffort(() => service.from("wishlists").delete().eq("user_id", userId));
+
+    // 3. Delete saved addresses, reviews, OTPs, and promotion/coupon assignments
+    await bestEffort(() => service.from("addresses").delete().eq("user_id", userId));
+    await bestEffort(() => service.from("reviews").delete().eq("user_id", userId));
+    await bestEffort(() =>
+      service.from("promotion_notifications").delete().eq("user_id", userId)
+    );
+    await bestEffort(() =>
+      service.from("coupon_assignments").delete().eq("user_id", userId)
+    );
+    await bestEffort(() =>
+      service.from("coupon_assignments").delete().eq("customer_id", userId)
+    );
+    if (phone) {
+      const digits = phone.replace(/\D/g, "");
+      const phoneCandidates = [...new Set([phone, digits, `+${digits}`])];
+      await bestEffort(() => service.from("phone_otps").delete().in("phone", phoneCandidates));
+    }
+
+    // 4. Anonymize orders so accounting/tax records stay valid without personal identifiers
+    await bestEffort(() =>
+      service
+        .from("orders")
+        .update({
+          user_id: null,
+          shipping_name: "Deleted User",
+          shipping_phone: null,
+          shipping_address: null,
+        })
+        .eq("user_id", userId)
+    );
+    // Fallback if shipping_* columns differ on older schema
+    await bestEffort(() =>
+      service.from("orders").update({ user_id: null }).eq("user_id", userId)
+    );
+
+    // 5. Remove WhatsApp conversation messages & unlink profile
+    await bestEffort(async () => {
+      const { data: convs } = await service
+        .from("whatsapp_conversations")
+        .select("id")
+        .eq("user_id", userId);
+      const convIds = (convs || []).map((c) => c.id);
+      if (convIds.length > 0) {
+        await service.from("whatsapp_messages").delete().in("conversation_id", convIds);
+        await service.from("whatsapp_conversations").delete().in("id", convIds);
+      }
+    });
+
+    // 6. Remove partner profile link (if any) without breaking historical payout ledgers
+    await bestEffort(() =>
+      service.from("partners").update({ user_id: null, status: "inactive" }).eq("user_id", userId)
+    );
+
+    // 7. Delete profile row
+    await bestEffort(() => service.from("profiles").delete().eq("id", userId));
+
+    // 8. Permanently delete Supabase Auth user
+    const { error: deleteUserErr } = await service.auth.admin.deleteUser(userId);
+    if (deleteUserErr) {
+      return res.status(500).json({
+        error: `Could not complete permanent account deletion: ${deleteUserErr.message}`,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      deleted: true,
+      message: "Your account and personal data have been permanently deleted.",
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export default router;

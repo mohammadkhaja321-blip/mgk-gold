@@ -3,7 +3,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { User, Package, MapPin, Heart, LogOut, TicketPercent, Bell, Copy, Check, Loader2, Edit3 } from "lucide-react";
+import { User, Package, MapPin, Heart, LogOut, TicketPercent, Bell, Copy, Check, Loader2, Edit3, Trash2, AlertTriangle, X } from "lucide-react";
+import { clearCartCache } from "@/lib/commerce-client";
 import { formatPrice, optimizeProductImage } from "@/lib/utils";
 import {
   CustomerApiError,
@@ -66,6 +67,10 @@ export default function AccountPage() {
   const [paymentBusyOrderId, setPaymentBusyOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [trackingOrder, setTrackingOrder] = useState<{ id: string; order_number: string } | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [locatingAddr, setLocatingAddr] = useState(false);
@@ -124,6 +129,11 @@ export default function AccountPage() {
   }
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const reqTab = params.get("tab");
+    if (reqTab === "orders" || reqTab === "coupons" || reqTab === "addresses" || reqTab === "profile") {
+      setActiveTab(reqTab);
+    }
     const timer = window.setTimeout(() => {
       void load();
     }, 0);
@@ -160,6 +170,28 @@ export default function AccountPage() {
   async function signOut() {
     await clearSession();
     router.push("/login");
+  }
+
+  async function handleDeleteAccount(e: FormEvent) {
+    e.preventDefault();
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE" || deletingAccount) return;
+    setDeletingAccount(true);
+    setDeleteError("");
+    try {
+      await customerApi("/api/auth/account", {
+        method: "DELETE",
+        body: JSON.stringify({ confirm: "DELETE" }),
+      });
+      clearCartCache();
+      await clearSession().catch(() => undefined);
+      setDeleteModalOpen(false);
+      router.replace("/login?deleted=1");
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : "Could not delete account. Please try again."
+      );
+      setDeletingAccount(false);
+    }
   }
 
   async function retryPayment(order: Order) {
@@ -854,6 +886,7 @@ export default function AccountPage() {
             )}
 
             {activeTab === "profile" && (
+              <div className="space-y-6">
               <form
                 onSubmit={saveProfile}
                 className="bg-white rounded-2xl border border-charcoal-100 p-6 space-y-4"
@@ -914,6 +947,45 @@ export default function AccountPage() {
                   {saving ? "Saving…" : "Save Changes"}
                 </button>
               </form>
+
+              <section className="bg-white rounded-2xl border border-red-200 p-6 space-y-3">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <h3 className="text-lg font-bold text-red-900">Delete Account</h3>
+                    <p className="text-sm text-charcoal-700 leading-relaxed">
+                      Permanently delete your account, profile, saved addresses, cart, wishlist,
+                      reviews, and linked WhatsApp chat history. Completed order financial totals
+                      are anonymized for legal/tax compliance. This action cannot be undone.
+                    </p>
+                    <p className="text-xs text-charcoal-500">
+                      Read our{" "}
+                      <Link href="/data-deletion" className="underline text-burgundy-700 font-medium">
+                        Data Deletion Instructions
+                      </Link>{" "}
+                      and{" "}
+                      <Link href="/terms-of-service" className="underline text-burgundy-700 font-medium">
+                        Terms of Service
+                      </Link>
+                      .
+                    </p>
+                  </div>
+                </div>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteConfirmText("");
+                      setDeleteError("");
+                      setDeleteModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" /> Delete account
+                  </button>
+                </div>
+              </section>
+              </div>
             )}
           </div>
         </div>
@@ -925,6 +997,89 @@ export default function AccountPage() {
           orderNumber={trackingOrder.order_number}
           onClose={() => setTrackingOrder(null)}
         />
+      )}
+
+      {deleteModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-title"
+        >
+          <div className="bg-white rounded-2xl border border-red-200 shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+                <h2 id="delete-account-title" className="text-lg font-bold text-red-900">
+                  Permanently Delete Account?
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteModalOpen(false)}
+                disabled={deletingAccount}
+                className="text-charcoal-400 hover:text-charcoal-700"
+                aria-label="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-sm text-charcoal-700 leading-relaxed">
+              This will permanently remove your login, profile, saved addresses, cart, wishlist,
+              reviews, OTP records, and linked WhatsApp conversations.{" "}
+              <strong>This action cannot be undone.</strong>
+            </p>
+
+            {deleteError && (
+              <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                {deleteError}
+              </p>
+            )}
+
+            <form onSubmit={handleDeleteAccount} className="space-y-3">
+              <div>
+                <label className="mgk-label text-xs">
+                  Type <strong>DELETE</strong> to confirm
+                </label>
+                <input
+                  type="text"
+                  className="mgk-input"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder="DELETE"
+                  autoComplete="off"
+                  required
+                />
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(false)}
+                  disabled={deletingAccount}
+                  className="mgk-btn mgk-btn-secondary text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={deleteConfirmText.trim().toUpperCase() !== "DELETE" || deletingAccount}
+                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {deletingAccount ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" /> Deleting…
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-4 h-4" /> Permanently Delete Account
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
