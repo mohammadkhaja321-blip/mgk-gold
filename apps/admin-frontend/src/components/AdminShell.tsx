@@ -14,6 +14,10 @@ import {
   CreditCard,
   Handshake,
   TicketPercent,
+  Truck,
+  Search,
+  MessageCircle,
+  ShieldCheck,
   LogOut,
   Menu,
   X,
@@ -26,11 +30,15 @@ const LINKS = [
   { href: "/products", label: "Products", icon: Package },
   { href: "/inventory", label: "Inventory", icon: Boxes },
   { href: "/orders", label: "Orders", icon: ShoppingBag },
+  { href: "/shipping", label: "Shipping & Logistics", icon: Truck },
   { href: "/categories", label: "Categories", icon: Tags },
   { href: "/collections", label: "Collections", icon: Layers },
+  { href: "/search", label: "Search & Aliases", icon: Search },
   { href: "/payment-settings", label: "Payment offers", icon: CreditCard },
   { href: "/discounts", label: "Discounts & Coupons", icon: TicketPercent },
   { href: "/partners", label: "Partners", icon: Handshake },
+  { href: "/whatsapp", label: "WhatsApp", icon: MessageCircle },
+  { href: "/privacy-policy", label: "Privacy Policy", icon: ShieldCheck },
 ];
 
 export default function AdminShell({ children }: { children: React.ReactNode }) {

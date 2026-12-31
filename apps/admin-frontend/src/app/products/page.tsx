@@ -17,6 +17,9 @@ type Product = {
   is_featured: boolean;
   cloudinary_image?: string | null;
   category?: { name: string } | null;
+  net_quantity?: number | null;
+  net_quantity_unit?: "g" | "kg" | "pcs" | "pair" | "set" | "ml" | "L" | "other" | null;
+  net_quantity_unit_custom?: string | null;
   partner_commission_type?: "default" | "custom";
   partner_commission_percentage?: number | null;
   effective_commission_rate?: number;
@@ -26,12 +29,30 @@ type Product = {
 
 type Category = { id: string; name: string };
 
+const NET_QTY_UNITS = [
+  { value: "g", label: "Gram (g)" },
+  { value: "kg", label: "Kilogram (kg)" },
+  { value: "pcs", label: "Piece (pcs)" },
+  { value: "pair", label: "Pair" },
+  { value: "set", label: "Set" },
+  { value: "ml", label: "Millilitre (ml)" },
+  { value: "L", label: "Litre (L)" },
+  { value: "other", label: "Other (custom)" },
+] as const;
+
+function formatNetQty(p: Product): string {
+  if (p.net_quantity === null || p.net_quantity === undefined) return "—";
+  const unit = p.net_quantity_unit === "other" ? (p.net_quantity_unit_custom || "unit") : (p.net_quantity_unit || "");
+  return `${p.net_quantity}${unit ? ` ${unit}` : ""}`;
+}
+
 export default function ProductsPage() {
   const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState("");
   const [commissionFilter, setCommissionFilter] = useState<"" | "default" | "custom">("");
+  const [netQtyUnitFilter, setNetQtyUnitFilter] = useState("");
   const [globalDefaultRate, setGlobalDefaultRate] = useState<number>(10);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -48,16 +69,76 @@ export default function ProductsPage() {
     is_featured: false,
     partner_commission_type: "default" as "default" | "custom",
     partner_commission_percentage: "",
+    net_quantity: "",
+    net_quantity_unit: "" as "" | "g" | "kg" | "pcs" | "pair" | "set" | "ml" | "L" | "other",
+    net_quantity_unit_custom: "",
   });
   const [mediaItems, setMediaItems] = useState<MediaItem[]>([]);
   const [mediaUploading, setMediaUploading] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [quickCatName, setQuickCatName] = useState("");
+  const [quickCatOpen, setQuickCatOpen] = useState(false);
+  const [quickCatBusy, setQuickCatBusy] = useState(false);
 
-  async function load(filterOverride?: "" | "default" | "custom") {
+  async function removeCategoryFromProduct(productId: string) {
+    setError("");
+    try {
+      await api(`/api/products/${productId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ category_id: null }),
+      });
+      setProducts((prev) =>
+        prev.map((p) => (p.id === productId ? { ...p, category: null } : p))
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove category from product");
+    }
+  }
+
+  async function handleQuickDeleteCategory(catId: string) {
+    const cat = categories.find((c) => c.id === catId);
+    if (!cat) return;
+    if (!confirm(`Remove category "${cat.name}"? Products using it will become Uncategorized.`)) return;
+    setError("");
+    try {
+      await api(`/api/categories/${catId}?mode=delete&reassignTo=none`, { method: "DELETE" });
+      setCategories((prev) => prev.filter((c) => c.id !== catId));
+      setForm((f) => (f.category_id === catId ? { ...f, category_id: "" } : f));
+      setProducts((prev) =>
+        prev.map((p) => (p.category?.name === cat.name ? { ...p, category: null } : p))
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not remove category");
+    }
+  }
+
+  async function handleQuickCreateCategory() {
+    const clean = quickCatName.trim();
+    if (!clean || quickCatBusy) return;
+    setQuickCatBusy(true);
+    setError("");
+    try {
+      const created = await api<Category>("/api/categories", {
+        method: "POST",
+        body: JSON.stringify({ name: clean, is_active: true, is_visible: true }),
+      });
+      setCategories((prev) => [...prev, created]);
+      setForm((f) => ({ ...f, category_id: created.id }));
+      setQuickCatName("");
+      setQuickCatOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create category");
+    } finally {
+      setQuickCatBusy(false);
+    }
+  }
+
+  async function load(filterOverride?: "" | "default" | "custom", unitOverride?: string) {
     const cf = filterOverride !== undefined ? filterOverride : commissionFilter;
+    const uf = unitOverride !== undefined ? unitOverride : netQtyUnitFilter;
     const [prodRes, catRes] = await Promise.all([
       api<{ data: Product[]; globalDefaultCommissionRate?: number }>(
-        `/api/products?search=${encodeURIComponent(search)}${cf ? `&commissionType=${cf}` : ""}`
+        `/api/products?search=${encodeURIComponent(search)}${cf ? `&commissionType=${cf}` : ""}${uf ? `&netQuantityUnit=${encodeURIComponent(uf)}` : ""}`
       ),
       api<{ data: Category[] }>("/api/categories"),
     ]);
@@ -114,6 +195,10 @@ export default function ProductsPage() {
             form.partner_commission_type === "custom"
               ? Number(form.partner_commission_percentage)
               : null,
+          net_quantity: form.net_quantity === "" ? null : Number(form.net_quantity),
+          net_quantity_unit: form.net_quantity_unit || null,
+          net_quantity_unit_custom:
+            form.net_quantity_unit === "other" ? form.net_quantity_unit_custom.trim() || null : null,
         }),
       });
 
@@ -147,6 +232,9 @@ export default function ProductsPage() {
         is_featured: false,
         partner_commission_type: "default",
         partner_commission_percentage: "",
+        net_quantity: "",
+        net_quantity_unit: "",
+        net_quantity_unit_custom: "",
       });
       setMediaItems([]);
       await load();
@@ -202,7 +290,27 @@ export default function ProductsPage() {
               onChange={(e) => setForm({ ...form, stock_quantity: e.target.value })} />
           </div>
           <div>
-            <label className="text-sm font-medium">Category</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-sm font-medium">Category</label>
+              <div className="flex items-center gap-3">
+                {form.category_id && (
+                  <button
+                    type="button"
+                    className="text-xs font-semibold underline text-[#b42318] opacity-85 hover:opacity-100"
+                    onClick={() => handleQuickDeleteCategory(form.category_id)}
+                  >
+                    Remove category
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="text-xs font-semibold underline opacity-80 hover:opacity-100"
+                  onClick={() => setQuickCatOpen((v) => !v)}
+                >
+                  {quickCatOpen ? "Cancel" : "+ New category"}
+                </button>
+              </div>
+            </div>
             <select className="field mt-1" value={form.category_id}
               onChange={(e) => setForm({ ...form, category_id: e.target.value })}>
               <option value="">Uncategorized</option>
@@ -210,6 +318,24 @@ export default function ProductsPage() {
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
+            {quickCatOpen && (
+              <div className="flex gap-2 mt-2">
+                <input
+                  className="field text-xs py-1.5"
+                  placeholder="New category name…"
+                  value={quickCatName}
+                  onChange={(e) => setQuickCatName(e.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={quickCatBusy}
+                  onClick={handleQuickCreateCategory}
+                  className="btn btn-primary text-xs py-1.5 px-3"
+                >
+                  {quickCatBusy ? "…" : "Add"}
+                </button>
+              </div>
+            )}
           </div>
           <div>
             <label className="text-sm font-medium">Amazon link</label>
@@ -236,6 +362,61 @@ export default function ProductsPage() {
             <input className="field mt-1" value={form.short_description}
               onChange={(e) => setForm({ ...form, short_description: e.target.value })} />
           </div>
+          <div className="md:col-span-2 rounded-xl border p-4 space-y-3" style={{ borderColor: "#d5dae2", background: "#f6f7f8" }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider">Internal Product Information (Admin-Only)</span>
+              <span className="badge badge-muted">Hidden from customers</span>
+            </div>
+            <p className="text-xs opacity-70">
+              Separate from inventory stock quantity and packed courier parcel weight. Never returned on customer APIs or storefront pages.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="text-xs font-medium block mb-1">Net Quantity</label>
+                <input
+                  className="field"
+                  type="number"
+                  min="0"
+                  step="0.001"
+                  placeholder="e.g. 45.5 or 1"
+                  value={form.net_quantity}
+                  onChange={(e) => setForm({ ...form, net_quantity: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium block mb-1">Net Quantity Unit</label>
+                <select
+                  className="field"
+                  value={form.net_quantity_unit}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      net_quantity_unit: e.target.value as typeof form.net_quantity_unit,
+                    })
+                  }
+                >
+                  <option value="">Not specified</option>
+                  {NET_QTY_UNITS.map((u) => (
+                    <option key={u.value} value={u.value}>{u.label}</option>
+                  ))}
+                </select>
+              </div>
+              {form.net_quantity_unit === "other" && (
+                <div>
+                  <label className="text-xs font-medium block mb-1">Custom Unit</label>
+                  <input
+                    className="field"
+                    maxLength={40}
+                    required
+                    placeholder="e.g. strand, box"
+                    value={form.net_quantity_unit_custom}
+                    onChange={(e) => setForm({ ...form, net_quantity_unit_custom: e.target.value })}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
           <div className="md:col-span-2 rounded-xl border p-4 space-y-3" style={{ borderColor: "#e4e0d6", background: "#faf8f3" }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider">Partner Commission Configuration</span>
@@ -342,6 +523,20 @@ export default function ProductsPage() {
             <option value="default">Default rate only</option>
             <option value="custom">Custom override only</option>
           </select>
+          <select
+            className="field w-full sm:w-44"
+            value={netQtyUnitFilter}
+            onChange={(e) => {
+              const next = e.target.value;
+              setNetQtyUnitFilter(next);
+              load(undefined, next).catch((err) => setError(err.message));
+            }}
+          >
+            <option value="">All net units</option>
+            {NET_QTY_UNITS.map((u) => (
+              <option key={u.value} value={u.value}>{u.label}</option>
+            ))}
+          </select>
           <button className="btn btn-ghost" onClick={() => load().catch((e) => setError(e.message))}>
             Search
           </button>
@@ -355,6 +550,7 @@ export default function ProductsPage() {
               <th>SKU</th>
               <th>Category</th>
               <th>Price</th>
+              <th>Net Qty (Internal)</th>
               <th>Partner Comm.</th>
               <th>Stock</th>
               <th>Status</th>
@@ -378,8 +574,26 @@ export default function ProductsPage() {
                   </div>
                 </td>
                 <td>{p.sku}</td>
-                <td>{p.category?.name || "—"}</td>
+                <td>
+                  {p.category?.name ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{p.category.name}</span>
+                      <button
+                        type="button"
+                        title={`Remove "${p.category.name}" from this product`}
+                        aria-label={`Remove ${p.category.name} category from ${p.name}`}
+                        onClick={() => removeCategoryFromProduct(p.id)}
+                        className="text-xs leading-none px-1.5 py-0.5 rounded border border-[#fecdca] bg-[#fef3f2] text-[#b42318] hover:bg-[#fee4e2]"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ) : (
+                    "—"
+                  )}
+                </td>
                 <td>{formatINR(Number(p.price))}</td>
+                <td className="whitespace-nowrap text-xs font-medium opacity-80">{formatNetQty(p)}</td>
                 <td>
                   <div className="flex flex-col gap-0.5">
                     <span className="text-xs font-semibold">
@@ -413,7 +627,7 @@ export default function ProductsPage() {
             ))}
             {products.length === 0 && (
               <tr>
-                <td colSpan={8} className="opacity-50">No products yet — add your first item.</td>
+                <td colSpan={9} className="opacity-50">No products yet — add your first item.</td>
               </tr>
             )}
           </tbody>

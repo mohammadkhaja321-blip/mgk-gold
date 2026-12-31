@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { formatPrice } from "@/lib/utils";
 import { CustomerApiError, clearSession, customerApi, getToken, setToken } from "@/lib/api";
-import { notifyCartChanged } from "@/lib/commerce-client";
+import { clearCartCache, seedCartCache } from "@/lib/commerce-client";
 import { getPartnerSessionId } from "@/components/PartnerTracker";
 import { openRazorpayCheckout, type RazorpayPaymentResult } from "@/lib/razorpay";
 import {
@@ -53,6 +53,16 @@ export default function CheckoutPage() {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [addressId, setAddressId] = useState("");
+  const [deliveryCheck, setDeliveryCheck] = useState<{
+    pincode: string;
+    serviceable: boolean;
+    prepaid: boolean;
+    cod: boolean;
+    reason: string | null;
+    estimatedDays: number | null;
+    expectedDeliveryDate: string | null;
+    source: string;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -119,6 +129,7 @@ export default function CheckoutPage() {
           "/api/payment-settings/razorpay"
         ).catch(() => null);
         setCartItems(cart.data || []);
+        seedCartCache(cart.data || []);
         setAddresses(addr.data || []);
         const def = (addr.data || []).find((a) => a.is_default) || addr.data?.[0];
         if (def) setAddressId(def.id);
@@ -158,6 +169,65 @@ export default function CheckoutPage() {
     remainingSec !== null
       ? `${String(Math.floor(remainingSec / 60)).padStart(2, "0")}:${String(remainingSec % 60).padStart(2, "0")}`
       : null;
+
+  const selectedAddressPincode = addresses.find((a) => a.id === addressId)?.pincode || "";
+
+  useEffect(() => {
+    if (!/^[0-9]{6}$/.test(selectedAddressPincode)) {
+      setDeliveryCheck(null);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([
+      customerApi<{
+        pincode: string;
+        serviceable: boolean;
+        prepaid: boolean;
+        cod: boolean;
+        reason: string | null;
+        source: string;
+      }>(`/api/shipping/serviceability?pincode=${selectedAddressPincode}`),
+      customerApi<{
+        available: boolean;
+        estimatedDays: number | null;
+        expectedDeliveryDate: string | null;
+      }>(`/api/shipping/tat?destinationPincode=${selectedAddressPincode}`).catch(() => ({
+        available: false,
+        estimatedDays: null,
+        expectedDeliveryDate: null,
+      })),
+    ])
+      .then(([svc, tat]) => {
+        if (cancelled) return;
+        setDeliveryCheck({
+          pincode: svc.pincode,
+          serviceable: svc.serviceable,
+          prepaid: svc.prepaid,
+          cod: svc.cod,
+          reason: svc.reason,
+          source: svc.source,
+          estimatedDays: tat.available ? tat.estimatedDays : null,
+          expectedDeliveryDate: tat.available ? tat.expectedDeliveryDate : null,
+        });
+        if (svc.source !== "fallback" && svc.source !== "unconfigured" && !svc.cod && paymentMethod === "cod") {
+          setPaymentMethod("razorpay");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDeliveryCheck(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedAddressPincode]);
+
+  const codBlockedByCourier = Boolean(
+    deliveryCheck &&
+      deliveryCheck.source !== "fallback" &&
+      deliveryCheck.source !== "unconfigured" &&
+      !deliveryCheck.cod
+  );
 
   function getOrCreateIdempotencyKey(): string {
     if (!idempotencyKeyRef.current) {
@@ -397,7 +467,7 @@ export default function CheckoutPage() {
           }),
         });
 
-        notifyCartChanged();
+        clearCartCache();
 
         /* 2a. COD — done immediately (reservation stays ACTIVE until fulfilled/cancelled) */
         if (paymentMethod === "cod") {
@@ -898,20 +968,38 @@ export default function CheckoutPage() {
               </label>
               <label
                 className={`flex items-center gap-3 p-4 rounded-xl border ${
-                  pendingOrder ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                  pendingOrder || codBlockedByCourier ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
                 } ${
                   paymentMethod === "cod" ? "border-gold-400 bg-gold-50" : "border-charcoal-100"
                 }`}
               >
                 <input
                   type="radio"
-                  disabled={Boolean(pendingOrder)}
+                  disabled={Boolean(pendingOrder) || codBlockedByCourier}
                   checked={paymentMethod === "cod"}
                   onChange={() => handlePaymentMethodChange("cod")}
                 />
                 <Banknote className="w-5 h-5 text-gold-600" />
-                <span className="text-sm font-medium">Cash on Delivery</span>
+                <div className="flex-1">
+                  <span className="text-sm font-medium">Cash on Delivery</span>
+                  {codBlockedByCourier && (
+                    <p className="text-xs text-red-600 mt-0.5">
+                      {deliveryCheck?.reason || "COD is not serviceable for this PIN code."}
+                    </p>
+                  )}
+                </div>
               </label>
+              {deliveryCheck && deliveryCheck.estimatedDays && deliveryCheck.serviceable && (
+                <p className="text-xs text-emerald-700 font-medium px-1">
+                  Estimated delivery to {deliveryCheck.pincode}: {deliveryCheck.estimatedDays} day(s)
+                  {deliveryCheck.expectedDeliveryDate ? ` (by ${deliveryCheck.expectedDeliveryDate})` : ""}
+                </p>
+              )}
+              {deliveryCheck && deliveryCheck.source !== "fallback" && deliveryCheck.source !== "unconfigured" && !deliveryCheck.serviceable && (
+                <p className="text-xs text-red-600 font-medium px-1">
+                  {deliveryCheck.reason || "Delivery is currently unavailable for this PIN code."}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1058,6 +1146,16 @@ export default function CheckoutPage() {
               </button>
               <p className="text-xs text-charcoal-400 flex items-center gap-1 justify-center">
                 <ShieldCheck className="w-3.5 h-3.5" /> Secure checkout
+              </p>
+              <p className="text-center text-xs leading-5 text-charcoal-500">
+                Learn how we use your account, order, and delivery information in our{" "}
+                <Link
+                  href="/privacy-policy"
+                  className="text-burgundy-600 underline underline-offset-4"
+                >
+                  Privacy Policy
+                </Link>
+                .
               </p>
             </div>
           </aside>

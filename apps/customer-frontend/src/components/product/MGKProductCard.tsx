@@ -100,7 +100,7 @@ export default function MGKProductCard({
         if (active) setCartEntry(null);
         return;
       }
-      fetchCartItemsByProduct()
+      fetchCartItemsByProduct({ force: true })
         .then((items) => {
           if (active) setCartEntry(items.get(product.id) ?? null);
         })

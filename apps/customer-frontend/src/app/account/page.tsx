@@ -13,6 +13,7 @@ import {
 } from "@/lib/api";
 import { openRazorpayCheckout, type RazorpayPaymentResult } from "@/lib/razorpay";
 import { detectDeliveryAddress, stageLabel, type LocationStage } from "@/lib/location";
+import OrderTrackingModal from "@/components/shipping/OrderTrackingModal";
 import type { Address, Order, Profile, PromotionNotification } from "@/types";
 
 type Tab = "orders" | "coupons" | "addresses" | "profile";
@@ -64,6 +65,7 @@ export default function AccountPage() {
   const [saving, setSaving] = useState(false);
   const [paymentBusyOrderId, setPaymentBusyOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [trackingOrder, setTrackingOrder] = useState<{ id: string; order_number: string } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [locatingAddr, setLocatingAddr] = useState(false);
@@ -582,6 +584,15 @@ export default function AccountPage() {
                               Payment reservation expired. Please place a new order.
                             </p>
                           ))}
+                        {order.status !== "cancelled" && (
+                          <button
+                            type="button"
+                            onClick={() => setTrackingOrder({ id: order.id, order_number: order.order_number })}
+                            className="mgk-btn mgk-btn-secondary text-xs"
+                          >
+                            Track shipment
+                          </button>
+                        )}
                         {["pending", "confirmed", "processing"].includes(order.status) && (
                           <button
                             type="button"
@@ -907,6 +918,14 @@ export default function AccountPage() {
           </div>
         </div>
       </div>
+
+      {trackingOrder && (
+        <OrderTrackingModal
+          orderId={trackingOrder.id}
+          orderNumber={trackingOrder.order_number}
+          onClose={() => setTrackingOrder(null)}
+        />
+      )}
     </div>
   );
 }

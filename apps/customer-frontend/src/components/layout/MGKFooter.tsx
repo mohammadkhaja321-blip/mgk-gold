@@ -20,6 +20,7 @@ const FOOTER_LINKS = {
   quick: [
     { label: "About Us", href: "/about" },
     { label: "Contact Us", href: "/contact" },
+    { label: "Privacy Policy", href: "/privacy-policy" },
   ],
   customer: [
     { label: "My Account", href: "/account" },

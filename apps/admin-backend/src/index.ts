@@ -19,6 +19,16 @@ import customersRouter from "./routes/customers";
 import paymentSettingsRouter from "./routes/paymentSettings";
 import partnersRouter from "./routes/partners";
 import couponsRouter from "./routes/coupons";
+import shippingRouter from "./routes/shipping";
+import codReconciliationRouter from "./routes/codReconciliation";
+import delhiveryWebhooksRouter from "./routes/delhiveryWebhooks";
+import internalShippingRouter from "./routes/internalShipping";
+import searchRouter from "./routes/search";
+import whatsappRouter from "./routes/whatsapp";
+import whatsappWebhookRouter from "./routes/whatsappWebhook";
+import privacyPolicyRouter from "./routes/privacyPolicy";
+import { getDelhiveryPublicStatus } from "./lib/delhivery";
+import { getWhatsAppPublicStatus } from "./lib/whatsapp";
 
 const app = express();
 
@@ -31,7 +41,16 @@ app.use(
     credentials: true,
   })
 );
-app.use(express.json({ limit: "2mb" }));
+app.use(
+  express.json({
+    limit: "2mb",
+    verify: (req, _res, buf) => {
+      if ((req as express.Request).originalUrl?.startsWith("/api/webhooks/whatsapp")) {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+      }
+    },
+  })
+);
 app.use(morgan(config.nodeEnv === "production" ? "combined" : "dev"));
 
 app.get("/health", async (req, res) => {
@@ -45,6 +64,8 @@ app.get("/health", async (req, res) => {
         config.supabaseUrl && config.supabaseAnonKey && config.supabaseServiceRoleKey
       ),
       cloudinaryConfigured: isCloudinaryConfigured(),
+      delhivery: getDelhiveryPublicStatus(),
+      whatsapp: getWhatsAppPublicStatus(),
       corsOriginsCount: config.corsOrigin.length,
     },
   };
@@ -108,6 +129,14 @@ app.use("/api/customers", customersRouter);
 app.use("/api/payment-settings", paymentSettingsRouter);
 app.use("/api/partners", partnersRouter);
 app.use("/api/coupons", couponsRouter);
+app.use("/api/shipping", shippingRouter);
+app.use("/api/cod", codReconciliationRouter);
+app.use("/api/webhooks/delhivery", delhiveryWebhooksRouter);
+app.use("/api/webhooks/whatsapp", whatsappWebhookRouter);
+app.use("/api/whatsapp", whatsappRouter);
+app.use("/api/internal/shipping", internalShippingRouter);
+app.use("/api/search", searchRouter);
+app.use("/api/privacy-policy", privacyPolicyRouter);
 
 app.use(notFound);
 app.use(errorHandler);

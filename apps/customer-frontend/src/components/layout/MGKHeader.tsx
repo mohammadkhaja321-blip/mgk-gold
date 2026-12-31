@@ -12,6 +12,7 @@ import VoiceSearchButton from "@/components/shop/VoiceSearchButton";
 const NAV_LINKS = [
   { label: "Home", href: "/" },
   { label: "Shop", href: "/shop" },
+  { label: "Categories", href: "/categories" },
   { label: "Collections", href: "/collections" },
   { label: "About Us", href: "/about" },
   { label: "Contact", href: "/contact" },
@@ -61,7 +62,7 @@ export default function MGKHeader() {
       setLoggedIn(Boolean(getToken()));
       const cached = getCachedCartCount();
       if (cached !== null) setCartCount(cached);
-      fetchCartCount().then((count) => {
+      fetchCartCount({ force: true }).then((count) => {
         if (count !== null) setCartCount(count);
       });
     };

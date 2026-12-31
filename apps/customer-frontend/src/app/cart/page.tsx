@@ -15,7 +15,12 @@ import {
 import { formatPrice, optimizeProductImage } from "@/lib/utils";
 import { BannerSkeleton } from "@/components/ui/MGKSkeletons";
 import { CustomerApiError, clearSession, customerApi, getToken, setToken } from "@/lib/api";
-import { seedCartCache, setCartProductQty } from "@/lib/commerce-client";
+import {
+  CART_CHANGED_EVENT,
+  getCachedCartItemsByProduct,
+  seedCartCache,
+  setCartProductQty,
+} from "@/lib/commerce-client";
 import type { CartItem } from "@/types";
 
 export default function CartPage() {
@@ -65,8 +70,41 @@ export default function CartPage() {
       }
     }
     void loadInitial();
+
+    // Keep cart rows strictly synchronized with the shared cart cache / header badge
+    const onCartSynced = () => {
+      const cached = getCachedCartItemsByProduct();
+      if (!cached) return;
+      setCartItems((current) => {
+        let changed = false;
+        const next = current
+          .filter((item) => {
+            const entry = cached.get(item.product_id);
+            if (!entry || entry.quantity <= 0) {
+              changed = true;
+              return false;
+            }
+            return true;
+          })
+          .map((item) => {
+            const entry = cached.get(item.product_id);
+            if (entry && (entry.quantity !== item.quantity || (entry.itemId && !entry.itemId.startsWith("pending:") && entry.itemId !== item.id))) {
+              changed = true;
+              return {
+                ...item,
+                id: entry.itemId && !entry.itemId.startsWith("pending:") ? entry.itemId : item.id,
+                quantity: entry.quantity,
+              };
+            }
+            return item;
+          });
+        return changed ? next : current;
+      });
+    };
+    window.addEventListener(CART_CHANGED_EVENT, onCartSynced);
     return () => {
       active = false;
+      window.removeEventListener(CART_CHANGED_EVENT, onCartSynced);
     };
   }, []);
 
@@ -111,6 +149,7 @@ export default function CartPage() {
     changeQty(item, 0);
   }
 
+  const totalUnits = cartItems.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
   const subtotal = cartItems.reduce(
     (sum, item) => sum + Number(item.product?.price || 0) * item.quantity,
     0
@@ -168,7 +207,9 @@ export default function CartPage() {
           <h1 className="text-3xl font-bold" style={{ fontFamily: "var(--font-display)" }}>
             Shopping Cart
           </h1>
-          <p className="text-charcoal-400 mt-1">{cartItems.length} item(s)</p>
+          <p className="text-charcoal-400 mt-1">
+            {cartItems.length} product(s) · {totalUnits} unit(s)
+          </p>
         </div>
       </div>
 

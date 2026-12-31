@@ -17,6 +17,8 @@ import {
   reserveCouponForOrder,
   validateCouponForCustomer,
 } from "../lib/coupons";
+import { sanitizeOrderForCustomer } from "../lib/serializers";
+import { fetchInternalShipping } from "./shipping";
 
 const router = Router();
 
@@ -36,7 +38,9 @@ router.get("/", requireAuth, async (req, res, next) => {
       .order("created_at", { ascending: false });
 
     if (error) return res.status(500).json({ error: error.message });
-    res.json({ data: data || [] });
+    res.json({
+      data: (data || []).map((row) => sanitizeOrderForCustomer(row as Record<string, unknown>)),
+    });
   } catch (err) {
     next(err);
   }
@@ -54,7 +58,7 @@ router.get("/:id", requireAuth, async (req, res, next) => {
 
     if (error) return res.status(500).json({ error: error.message });
     if (!data) return res.status(404).json({ error: "Order not found" });
-    res.json(data);
+    res.json(sanitizeOrderForCustomer(data as Record<string, unknown>));
   } catch (err) {
     next(err);
   }
@@ -74,6 +78,40 @@ router.post("/", requireAuth, async (req, res, next) => {
       .parse(req.body);
 
     const supabase = createUserClient(req.accessToken!);
+
+    // Server-side Delhivery serviceability & COD guard (non-blocking if courier bridge isn't active yet)
+    const { data: selectedAddress } = await supabase
+      .from("addresses")
+      .select("pincode")
+      .eq("id", body.addressId)
+      .eq("user_id", req.user!.id)
+      .maybeSingle();
+    if (selectedAddress?.pincode) {
+      const svcCheck = await fetchInternalShipping<{
+        serviceable: boolean;
+        prepaid: boolean;
+        cod: boolean;
+        reason: string | null;
+        source: string;
+      }>(`/serviceability?pincode=${encodeURIComponent(selectedAddress.pincode)}`);
+      if (svcCheck.ok && svcCheck.data.source !== "unconfigured") {
+        if (!svcCheck.data.serviceable) {
+          return res.status(409).json({
+            error: svcCheck.data.reason || "Delivery is currently not available for this PIN code.",
+          });
+        }
+        if (body.paymentProvider === "cod" && !svcCheck.data.cod) {
+          return res.status(409).json({
+            error: svcCheck.data.reason || "Cash on Delivery (COD) is not available for this PIN code. Please choose Razorpay online payment.",
+          });
+        }
+        if (body.paymentProvider === "razorpay" && !svcCheck.data.prepaid) {
+          return res.status(409).json({
+            error: svcCheck.data.reason || "Prepaid delivery is not serviceable for this PIN code.",
+          });
+        }
+      }
+    }
 
     // Authoritative server-side coupon validation BEFORE creating order/reserving stock
     let validatedCoupon: Awaited<ReturnType<typeof validateCouponForCustomer>> | null = null;

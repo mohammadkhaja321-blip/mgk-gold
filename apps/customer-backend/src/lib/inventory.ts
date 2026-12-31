@@ -2,6 +2,7 @@ import { config } from "../config";
 import { createServiceClient } from "./supabase";
 import { razorpay } from "./razorpay";
 import { expireCouponReservations, runScheduledAutomationsIfDue } from "./coupons";
+import { stripAdminProductFields } from "./serializers";
 
 export type ReservationOutcome = {
   outcome:
@@ -42,11 +43,12 @@ export function isMissingReservationRpcError(
  * reflect real purchasable stock without hiding products held in other carts.
  */
 export function enrichProductStock<T extends Record<string, unknown>>(product: T): T {
-  const totalStock = Math.max(0, Number(product.stock_quantity ?? 0));
-  const reservedStock = Math.max(0, Number(product.reserved_stock ?? 0));
+  const sanitized = stripAdminProductFields(product);
+  const totalStock = Math.max(0, Number(sanitized.stock_quantity ?? 0));
+  const reservedStock = Math.max(0, Number(sanitized.reserved_stock ?? 0));
   const availableStock = Math.max(0, totalStock - reservedStock);
   return {
-    ...product,
+    ...sanitized,
     total_stock: totalStock,
     reserved_stock: reservedStock,
     available_stock: availableStock,

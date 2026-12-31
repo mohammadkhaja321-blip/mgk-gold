@@ -7,6 +7,7 @@ import {
   extractPublicIdFromUrl,
 } from "../lib/cloudinary";
 import { resolveProductCommission } from "../lib/commissions";
+import { enqueueSearchIndexJob } from "../lib/search/typesense";
 
 const router = Router();
 
@@ -27,6 +28,8 @@ function isMissingColumnError(error: { code?: string; message?: string } | null)
   );
 }
 
+export const NET_QUANTITY_UNITS = ["g", "kg", "pcs", "pair", "set", "ml", "L", "other"] as const;
+
 const productSchema = z.object({
   name: z.string().min(2).max(200),
   slug: z.string().min(2).max(220).optional(),
@@ -42,6 +45,18 @@ const productSchema = z.object({
   weight: z.string().nullable().optional(),
   dimensions: z.string().nullable().optional(),
   finish: z.string().nullable().optional(),
+  // ADMIN-ONLY internal product net quantity (strictly separate from inventory stock & packed courier weight)
+  net_quantity: z
+    .number()
+    .min(0, "Net quantity cannot be negative")
+    .max(99999999, "Net quantity is too large")
+    .refine((v) => Math.abs(v * 1000 - Math.round(v * 1000)) < 1e-6, {
+      message: "Net quantity supports up to 3 decimal places",
+    })
+    .nullable()
+    .optional(),
+  net_quantity_unit: z.enum(NET_QUANTITY_UNITS).nullable().optional(),
+  net_quantity_unit_custom: z.string().trim().max(40).nullable().optional(),
   stock_quantity: z.number().int().min(0).optional(),
   low_stock_threshold: z.number().int().min(0).optional(),
   amazon_url: z.string().url().nullable().optional(),
@@ -107,6 +122,7 @@ router.get("/", requireAdmin, async (req, res, next) => {
     const search = req.query.search ? String(req.query.search) : "";
     const activeOnly = req.query.active === "true";
     const commissionType = req.query.commissionType ? String(req.query.commissionType) : "";
+    const netQuantityUnit = req.query.netQuantityUnit ? String(req.query.netQuantityUnit) : "";
 
     let query = supabase
       .from("products")
@@ -116,6 +132,9 @@ router.get("/", requireAdmin, async (req, res, next) => {
     if (activeOnly) query = query.eq("is_active", true);
     if (commissionType === "default" || commissionType === "custom") {
       query = query.eq("partner_commission_type", commissionType);
+    }
+    if ((NET_QUANTITY_UNITS as readonly string[]).includes(netQuantityUnit)) {
+      query = query.eq("net_quantity_unit", netQuantityUnit);
     }
     if (search) {
       const q = search.replace(/[%_,]/g, "");
@@ -172,9 +191,16 @@ router.post("/", requireAdmin, async (req, res, next) => {
     if (commType === "custom" && (body.partner_commission_percentage === null || body.partner_commission_percentage === undefined)) {
       return res.status(400).json({ error: "Enter a commission percentage when Custom Product Commission is enabled." });
     }
+    if (body.net_quantity_unit === "other" && !body.net_quantity_unit_custom?.trim()) {
+      return res.status(400).json({ error: "Enter a custom unit label when Net Quantity Unit is 'other'." });
+    }
 
     const basePayload: Record<string, unknown> = {
       ...body,
+      net_quantity: body.net_quantity ?? null,
+      net_quantity_unit: body.net_quantity_unit ?? null,
+      net_quantity_unit_custom:
+        body.net_quantity_unit === "other" ? body.net_quantity_unit_custom?.trim() || null : null,
       slug: body.slug || slugify(body.name),
       stock_quantity: body.stock_quantity ?? 0,
       low_stock_threshold: body.low_stock_threshold ?? 5,
@@ -197,9 +223,12 @@ router.post("/", requireAdmin, async (req, res, next) => {
         partner_commission_type: _pt,
         partner_commission_percentage: _pp,
         partner_commission_updated_at: _pu,
+        net_quantity: _nq,
+        net_quantity_unit: _nqu,
+        net_quantity_unit_custom: _nqc,
         ...fallbackPayload
       } = basePayload;
-      void _c; void _pt; void _pp; void _pu;
+      void _c; void _pt; void _pp; void _pu; void _nq; void _nqu; void _nqc;
       const retry = await supabase
         .from("products")
         .insert(fallbackPayload)
@@ -235,6 +264,12 @@ router.post("/", requireAdmin, async (req, res, next) => {
       });
     }
 
+    await enqueueSearchIndexJob(supabase, {
+      entityType: "product",
+      entityId: data.id,
+      action: "upsert",
+    });
+
     res.status(201).json(data);
   } catch (err) {
     if (err instanceof z.ZodError) {
@@ -256,6 +291,15 @@ router.patch("/:id", requireAdmin, async (req, res, next) => {
       .maybeSingle();
 
     const patch: Record<string, unknown> = { ...body };
+    if (body.net_quantity_unit === "other" && !body.net_quantity_unit_custom?.trim()) {
+      return res.status(400).json({ error: "Enter a custom unit label when Net Quantity Unit is 'other'." });
+    }
+    if (body.net_quantity_unit !== undefined && body.net_quantity_unit !== "other") {
+      patch.net_quantity_unit_custom = null;
+    }
+    if (body.net_quantity_unit === "other") {
+      patch.net_quantity_unit_custom = body.net_quantity_unit_custom?.trim() || null;
+    }
     const commissionChanged =
       body.partner_commission_type !== undefined || body.partner_commission_percentage !== undefined;
 
@@ -290,9 +334,12 @@ router.patch("/:id", requireAdmin, async (req, res, next) => {
         partner_commission_type: _pt,
         partner_commission_percentage: _pp,
         partner_commission_updated_at: _pu,
+        net_quantity: _nq,
+        net_quantity_unit: _nqu,
+        net_quantity_unit_custom: _nqc,
         ...fallbackBody
       } = patch;
-      void _c; void _pt; void _pp; void _pu;
+      void _c; void _pt; void _pp; void _pu; void _nq; void _nqu; void _nqc;
       const retry = await supabase
         .from("products")
         .update(fallbackBody)
@@ -327,6 +374,12 @@ router.patch("/:id", requireAdmin, async (req, res, next) => {
       }
     }
 
+    await enqueueSearchIndexJob(supabase, {
+      entityType: "product",
+      entityId: data.id,
+      action: "upsert",
+    });
+
     res.json(data);
   } catch (err) {
     if (err instanceof z.ZodError) {
@@ -349,6 +402,11 @@ router.delete("/:id", requireAdmin, async (req, res, next) => {
 
     if (error) return res.status(500).json({ error: error.message });
     if (!data) return res.status(404).json({ error: "Product not found" });
+    await enqueueSearchIndexJob(supabase, {
+      entityType: "product",
+      entityId: data.id,
+      action: "delete",
+    });
     res.json({ ok: true, product: data });
   } catch (err) {
     next(err);

@@ -22,6 +22,9 @@ import paymentsRouter from "./routes/payments";
 import paymentWebhookRouter from "./routes/paymentWebhook";
 import couponsRouter from "./routes/coupons";
 import locationRouter from "./routes/location";
+import shippingRouter from "./routes/shipping";
+import discoveryRouter from "./routes/discovery";
+import privacyPolicyRouter from "./routes/privacyPolicy";
 
 const app = express();
 
@@ -119,6 +122,9 @@ app.use("/api/partners", partnersRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/coupons", couponsRouter);
 app.use("/api/location", locationRouter);
+app.use("/api/shipping", shippingRouter);
+app.use("/api/discovery", discoveryRouter);
+app.use("/api/privacy-policy", privacyPolicyRouter);
 
 app.use(notFound);
 app.use(errorHandler);

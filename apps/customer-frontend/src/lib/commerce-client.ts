@@ -13,7 +13,7 @@ export type CartProductEntry = {
   quantity: number;
 };
 
-const CART_CACHE_TTL_MS = 10000;
+const CART_CACHE_TTL_MS = 5000;
 let cartOwnerToken: string | null = null;
 let cartItemsByProduct: Map<string, CartProductEntry> | null = null;
 let cartRequest: Promise<Map<string, CartProductEntry>> | null = null;
@@ -73,14 +73,20 @@ function ensureCartMap(): Map<string, CartProductEntry> {
   return cartItemsByProduct;
 }
 
-function isPendingItemId(itemId: string | undefined): boolean {
-  return !itemId || itemId.startsWith("pending:");
-}
-
 function emitCartChanged() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(CART_CHANGED_EVENT));
   }
+}
+
+export function clearCartCache() {
+  productQueues.clear();
+  productMutationVersions.clear();
+  pendingProductOps.clear();
+  resetCartCache();
+  cartItemsByProduct = new Map();
+  cartFetchedAt = Date.now();
+  emitCartChanged();
 }
 
 export function getCachedCartItemsByProduct(): Map<string, CartProductEntry> | null {
@@ -95,11 +101,15 @@ export function getCachedCartCount(): number | null {
   if (!cached) return null;
   let sum = 0;
   for (const entry of cached.values()) {
-    sum += entry.quantity || 0;
+    sum += Number(entry.quantity) || 0;
   }
   return sum;
 }
 
+/**
+ * Authoritatively seed the in-memory cart cache from a fresh GET /api/cart response.
+ * Only preserves a local entry if that exact product currently has an in-flight write.
+ */
 export function seedCartCache(
   items: Array<{ id: string; product_id: string; quantity: number }>
 ) {
@@ -111,17 +121,19 @@ export function seedCartCache(
   }
   const nextMap = new Map<string, CartProductEntry>();
   for (const item of items) {
-    if (item.product_id && item.quantity > 0) {
+    const qty = Math.max(0, Number(item.quantity) || 0);
+    if (item.product_id && qty > 0) {
       nextMap.set(item.product_id, {
         itemId: item.id,
-        quantity: item.quantity,
+        quantity: qty,
       });
     }
   }
   if (cartItemsByProduct) {
-    for (const pid of pendingProductOps.keys()) {
+    for (const [pid, count] of pendingProductOps.entries()) {
+      if (count <= 0) continue;
       const localEntry = cartItemsByProduct.get(pid);
-      if (localEntry) nextMap.set(pid, localEntry);
+      if (localEntry && localEntry.quantity > 0) nextMap.set(pid, localEntry);
       else nextMap.delete(pid);
     }
   }
@@ -144,6 +156,7 @@ async function handleExpiredSession(redirectToLogin: boolean) {
   productMutationVersions.clear();
   pendingProductOps.clear();
   resetCartCache();
+  emitCartChanged();
   if (redirectToLogin && typeof window !== "undefined") {
     const next = `${window.location.pathname}${window.location.search}`;
     window.location.replace(`/login?next=${encodeURIComponent(next)}`);
@@ -179,30 +192,26 @@ async function refreshCartSnapshot(
     .then((res) => {
       const serverMap = new Map<string, CartProductEntry>();
       for (const item of res.data || []) {
-        if (item.product_id && item.quantity > 0) {
+        const qty = Math.max(0, Number(item.quantity) || 0);
+        if (item.product_id && qty > 0) {
           serverMap.set(item.product_id, {
             itemId: item.id,
-            quantity: item.quantity,
+            quantity: qty,
           });
         }
       }
       if (cartVersion === requestVersion && cartOwnerToken === requestToken) {
-        if (hydrateOnly && cartItemsByProduct) {
-          for (const [pid, localEntry] of cartItemsByProduct.entries()) {
+        if (cartItemsByProduct) {
+          for (const [pid, count] of pendingProductOps.entries()) {
+            if (count <= 0) continue;
+            const localEntry = cartItemsByProduct.get(pid);
             const serverEntry = serverMap.get(pid);
-            if ((pendingProductOps.get(pid) ?? 0) > 0) {
-              if (serverEntry && isPendingItemId(localEntry.itemId)) {
-                serverMap.set(pid, {
-                  itemId: serverEntry.itemId,
-                  quantity: localEntry.quantity,
-                });
-              } else {
-                serverMap.set(pid, localEntry);
-              }
-            }
-          }
-          for (const pid of pendingProductOps.keys()) {
-            if (!cartItemsByProduct.has(pid)) {
+            if (localEntry && localEntry.quantity > 0) {
+              serverMap.set(pid, {
+                itemId: serverEntry?.itemId || localEntry.itemId,
+                quantity: localEntry.quantity,
+              });
+            } else {
               serverMap.delete(pid);
             }
           }
@@ -229,39 +238,67 @@ async function refreshCartSnapshot(
   return new Map(await cartRequest);
 }
 
+/**
+ * Add `quantity` units of a product to the cart.
+ * - Uses idempotent PUT /api/cart/items/product/:productId with the EXACT target quantity
+ *   so repeated/retried/queued clicks can NEVER multiply or abnormally duplicate items!
+ * - Always stores the server-returned real cart_item ID immediately.
+ */
 export async function addToCart(productId: string, quantity = 1): Promise<void> {
   if (!getToken()) {
     window.location.href = `/login?next=${encodeURIComponent(window.location.pathname)}`;
     throw new Error("Please sign in to add items to cart");
   }
 
+  const delta = Math.max(1, Math.min(99, Math.floor(quantity)));
+  const cacheWarm = cartItemsByProduct !== null;
   const map = ensureCartMap();
   const prev = map.get(productId);
-  const nextQty = (prev?.quantity ?? 0) + quantity;
-  const optimisticItemId = prev?.itemId ?? `pending:${productId}`;
+  const optimisticNextQty = Math.min(99, (prev?.quantity ?? 0) + delta);
   const opVersion = bumpProductVersion(productId);
   beginProductOp(productId);
 
-  // Instant optimistic update before network request starts
-  map.set(productId, { itemId: optimisticItemId, quantity: nextQty });
+  // Instant optimistic update
+  map.set(productId, {
+    itemId: prev?.itemId ?? `pending:${productId}`,
+    quantity: optimisticNextQty,
+  });
   cartFetchedAt = Date.now();
   emitCartChanged();
 
   return enqueueProductMutation(productId, async () => {
     try {
-      await customerApi("/api/cart/items", {
-        method: "POST",
-        body: JSON.stringify({ productId, quantity }),
-      });
+      const res = cacheWarm
+        ? await customerApi<{
+            ok: boolean;
+            quantity: number;
+            item?: { id: string; product_id: string; quantity: number } | null;
+          }>(`/api/cart/items/product/${productId}`, {
+            method: "PUT",
+            body: JSON.stringify({ quantity: optimisticNextQty }),
+          })
+        : await customerApi<{
+            ok: boolean;
+            quantity: number;
+            item?: { id: string; product_id: string; quantity: number } | null;
+          }>("/api/cart/items", {
+            method: "POST",
+            body: JSON.stringify({ productId, quantity: delta }),
+          });
 
-      // Hydrate real server itemId if this was a newly added item
-      const currentEntry = cartItemsByProduct?.get(productId);
-      if (isPendingItemId(currentEntry?.itemId)) {
-        try {
-          await refreshCartSnapshot({ hydrateOnly: true });
-        } catch (syncError) {
-          console.error("Could not refresh cart item ID:", syncError);
+      // Only apply server snapshot if no newer click for this product is already queued
+      if (productMutationVersions.get(productId) === opVersion && cartItemsByProduct) {
+        const finalQty = Math.max(0, Number(res.quantity ?? optimisticNextQty));
+        if (finalQty <= 0) {
+          cartItemsByProduct.delete(productId);
+        } else {
+          cartItemsByProduct.set(productId, {
+            itemId: res.item?.id || prev?.itemId || `pending:${productId}`,
+            quantity: finalQty,
+          });
         }
+        cartFetchedAt = Date.now();
+        emitCartChanged();
       }
     } catch (err) {
       if (err instanceof CustomerApiError && err.status === 401) {
@@ -281,6 +318,11 @@ export async function addToCart(productId: string, quantity = 1): Promise<void> 
   });
 }
 
+/**
+ * IDEMPOTENT absolute quantity setter for a product.
+ * Strictly sends PUT /api/cart/items/product/:productId { quantity } — NEVER falls back
+ * to additive POST /api/cart/items (which previously caused exponential 2 -> 4 -> 17 -> 41 bugs!).
+ */
 export async function setCartProductQty(
   productId: string,
   quantity: number,
@@ -291,18 +333,18 @@ export async function setCartProductQty(
     throw new Error("Please sign in to update your cart");
   }
 
-  const nextQty = Math.max(0, quantity);
+  const nextQty = Math.max(0, Math.min(99, Math.floor(quantity)));
   const map = ensureCartMap();
   const prev = map.get(productId);
   const opVersion = bumpProductVersion(productId);
   beginProductOp(productId);
 
-  // Instant optimistic update before network request starts
+  // Instant optimistic update
   if (nextQty <= 0) {
     map.delete(productId);
   } else {
     map.set(productId, {
-      itemId: prev?.itemId ?? knownItemId ?? `pending:${productId}`,
+      itemId: knownItemId ?? prev?.itemId ?? `pending:${productId}`,
       quantity: nextQty,
     });
   }
@@ -311,32 +353,28 @@ export async function setCartProductQty(
 
   return enqueueProductMutation(productId, async () => {
     try {
-      const hydratedEntry = cartItemsByProduct?.get(productId);
-      let itemId =
-        (!isPendingItemId(hydratedEntry?.itemId) ? hydratedEntry?.itemId : undefined) ??
-        (!isPendingItemId(knownItemId) ? knownItemId : undefined) ??
-        (!isPendingItemId(prev?.itemId) ? prev?.itemId : undefined);
-
-      if (!itemId) {
-        const latest = await refreshCartSnapshot({ hydrateOnly: true });
-        itemId = latest.get(productId)?.itemId;
-      }
-
-      if (!itemId) {
-        // Already absent on server
-        if (nextQty <= 0) return;
-        await customerApi("/api/cart/items", {
-          method: "POST",
-          body: JSON.stringify({ productId, quantity: nextQty }),
-        });
-        await refreshCartSnapshot({ hydrateOnly: true });
-        return;
-      }
-
-      await customerApi(`/api/cart/items/${itemId}`, {
-        method: "PATCH",
+      const res = await customerApi<{
+        ok: boolean;
+        quantity: number;
+        item?: { id: string; product_id: string; quantity: number } | null;
+      }>(`/api/cart/items/product/${productId}`, {
+        method: "PUT",
         body: JSON.stringify({ quantity: nextQty }),
       });
+
+      if (productMutationVersions.get(productId) === opVersion && cartItemsByProduct) {
+        const finalQty = Math.max(0, Number(res.quantity ?? nextQty));
+        if (finalQty <= 0) {
+          cartItemsByProduct.delete(productId);
+        } else {
+          cartItemsByProduct.set(productId, {
+            itemId: res.item?.id || knownItemId || prev?.itemId || `pending:${productId}`,
+            quantity: finalQty,
+          });
+        }
+        cartFetchedAt = Date.now();
+        emitCartChanged();
+      }
     } catch (err) {
       if (err instanceof CustomerApiError && err.status === 401) {
         await handleExpiredSession(true);
@@ -402,70 +440,27 @@ export async function fetchWishlistProductIds(): Promise<Set<string>> {
 }
 
 export async function updateCartQty(itemId: string, quantity: number): Promise<void> {
-  const nextQty = Math.max(0, quantity);
-  let matchedProductId: string | null = null;
-  let prev: CartProductEntry | undefined;
   if (cartItemsByProduct) {
     for (const [pid, entry] of cartItemsByProduct.entries()) {
       if (entry.itemId === itemId) {
-        matchedProductId = pid;
-        prev = entry;
-        if (nextQty <= 0) cartItemsByProduct.delete(pid);
-        else cartItemsByProduct.set(pid, { itemId, quantity: nextQty });
-        cartFetchedAt = Date.now();
-        emitCartChanged();
-        break;
+        return setCartProductQty(pid, quantity, itemId);
       }
     }
   }
-  try {
-    await customerApi(`/api/cart/items/${itemId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ quantity: nextQty }),
-    });
-    if (!matchedProductId) {
-      notifyCartChanged();
-    }
-  } catch (err) {
-    if (matchedProductId && cartItemsByProduct) {
-      if (prev) cartItemsByProduct.set(matchedProductId, prev);
-      else cartItemsByProduct.delete(matchedProductId);
-      emitCartChanged();
-    }
-    throw err;
-  }
+  await customerApi(`/api/cart/items/${itemId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ quantity: Math.max(0, Math.floor(quantity)) }),
+  });
+  notifyCartChanged();
 }
 
 export async function removeCartItem(itemId: string): Promise<void> {
-  let matchedProductId: string | null = null;
-  let prev: CartProductEntry | undefined;
-  if (cartItemsByProduct) {
-    for (const [pid, entry] of cartItemsByProduct.entries()) {
-      if (entry.itemId === itemId) {
-        matchedProductId = pid;
-        prev = entry;
-        cartItemsByProduct.delete(pid);
-        cartFetchedAt = Date.now();
-        emitCartChanged();
-        break;
-      }
-    }
-  }
-  try {
-    await customerApi(`/api/cart/items/${itemId}`, { method: "DELETE" });
-    if (!matchedProductId) {
-      notifyCartChanged();
-    }
-  } catch (err) {
-    if (matchedProductId && cartItemsByProduct && prev) {
-      cartItemsByProduct.set(matchedProductId, prev);
-      emitCartChanged();
-    }
-    throw err;
-  }
+  return updateCartQty(itemId, 0);
 }
 
-export async function fetchCartItemsByProduct(): Promise<Map<string, CartProductEntry>> {
+export async function fetchCartItemsByProduct(
+  { force = false }: { force?: boolean } = {}
+): Promise<Map<string, CartProductEntry>> {
   const token = getToken();
   if (!token) {
     cartOwnerToken = null;
@@ -476,19 +471,19 @@ export async function fetchCartItemsByProduct(): Promise<Map<string, CartProduct
     cartOwnerToken = token;
     resetCartCache();
   }
-  if (cartItemsByProduct && Date.now() - cartFetchedAt < CART_CACHE_TTL_MS) {
+  if (!force && cartItemsByProduct && Date.now() - cartFetchedAt < CART_CACHE_TTL_MS) {
     return new Map(cartItemsByProduct);
   }
   return refreshCartSnapshot({ hydrateOnly: true });
 }
 
-export async function fetchCartCount(): Promise<number | null> {
+export async function fetchCartCount({ force = false }: { force?: boolean } = {}): Promise<number | null> {
   if (!getToken()) return 0;
   try {
-    const items = await fetchCartItemsByProduct();
+    const items = await fetchCartItemsByProduct({ force });
     let sum = 0;
     for (const entry of items.values()) {
-      sum += entry.quantity || 0;
+      sum += Number(entry.quantity) || 0;
     }
     return sum;
   } catch (error) {

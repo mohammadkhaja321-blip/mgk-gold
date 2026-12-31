@@ -18,6 +18,7 @@ import {
 import { formatPrice, calcDiscount, optimizeProductImage } from "@/lib/utils";
 import MGKProductCard from "@/components/product/MGKProductCard";
 import { ProductDetailSkeleton } from "@/components/ui/MGKSkeletons";
+import DeliveryCheckWidget from "@/components/shipping/DeliveryCheckWidget";
 import { customerApi } from "@/lib/api";
 import { addToCart, toggleWishlist } from "@/lib/commerce-client";
 import type { Product } from "@/types";
@@ -370,6 +371,8 @@ export default function ProductDetailPage() {
                 )}
               </div>
             )}
+
+            <DeliveryCheckWidget />
 
             <div className="grid grid-cols-3 gap-3 mb-8">
               {[

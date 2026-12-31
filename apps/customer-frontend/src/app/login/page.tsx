@@ -283,6 +283,16 @@ function LoginForm() {
           >
             ← Continue Shopping
           </Link>
+          <p className="mt-3 text-xs text-charcoal-500">
+            Read our{" "}
+            <Link
+              href="/privacy-policy"
+              className="text-burgundy-600 underline underline-offset-4"
+            >
+              Privacy Policy
+            </Link>{" "}
+            to learn how account information is used.
+          </p>
         </div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AdminShell from "@/components/AdminShell";
 import { api, formatINR, getToken } from "@/lib/api";
@@ -141,19 +142,24 @@ export default function OrdersPage() {
           </h1>
           <p className="text-sm opacity-60">Fulfill and update customer orders.</p>
         </div>
-        <select
-          className="field w-full sm:w-48"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            load(e.target.value).catch((err) => setError(err.message));
-          }}
-        >
-          <option value="">All statuses</option>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <Link href="/shipping" className="btn btn-ghost text-sm">
+            Shipping &amp; Logistics
+          </Link>
+          <select
+            className="field w-full sm:w-48"
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value);
+              load(e.target.value).catch((err) => setError(err.message));
+            }}
+          >
+            <option value="">All statuses</option>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {error && <p className="badge badge-danger mb-4 whitespace-normal">{error}</p>}
