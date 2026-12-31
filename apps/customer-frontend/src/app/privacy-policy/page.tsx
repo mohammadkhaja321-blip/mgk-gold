@@ -343,7 +343,7 @@ export default async function PrivacyPolicyPage() {
     return (
       <div className="min-h-screen bg-cream-50">
         <header className="bg-charcoal-900 py-12 text-white md:py-16">
-          <div className="mgk-container max-w-6xl">
+          <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
             <h1
               className="text-3xl font-bold md:text-5xl"
               style={{ fontFamily: "var(--font-display)" }}
@@ -352,7 +352,7 @@ export default async function PrivacyPolicyPage() {
             </h1>
           </div>
         </header>
-        <main className="mgk-container max-w-3xl py-10">
+        <main className="mx-auto w-full max-w-3xl px-4 sm:px-6 lg:px-8 py-10">
           <div className="rounded-2xl border border-gold-200 bg-white p-6 shadow-card">
             <h2 className="text-xl font-bold text-charcoal-900">
               Policy temporarily unavailable
@@ -376,7 +376,7 @@ export default async function PrivacyPolicyPage() {
   return (
     <div className="min-h-screen bg-cream-50">
       <header className="bg-charcoal-900 py-12 text-white md:py-16">
-        <div className="mgk-container max-w-6xl">
+        <div className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8">
           <p className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-gold-300">
             Your information, explained
           </p>
@@ -402,7 +402,7 @@ export default async function PrivacyPolicyPage() {
         </div>
       </header>
 
-      <main className="mgk-container max-w-6xl py-8 md:py-12">
+      <main className="mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8 py-8 md:py-12">
         <div className="mb-8 flex flex-wrap items-center gap-3 text-sm">
           <Link href="/terms-of-service" className="text-burgundy-700 font-medium underline underline-offset-4">
             Terms of Service

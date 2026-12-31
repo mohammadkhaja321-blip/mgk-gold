@@ -17,7 +17,7 @@ export default function DataDeletionPage() {
   return (
     <main className="min-h-screen bg-[#faf8f4] text-charcoal-900">
       <section className="bg-charcoal-900 text-white py-12 md:py-16">
-        <div className="mgk-container max-w-4xl">
+        <div className="mx-auto w-full max-w-4xl px-4 sm:px-6 lg:px-8">
           <div className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-gold-300 font-semibold mb-3">
             <Trash2 className="w-4 h-4" /> Privacy & Meta Compliance
           </div>
@@ -35,7 +35,7 @@ export default function DataDeletionPage() {
         </div>
       </section>
 
-      <section className="mgk-container max-w-4xl py-10 md:py-14 space-y-6">
+      <section className="mx-auto w-full max-w-4xl px-4 sm:px-6 lg:px-8 py-10 md:py-14 space-y-6">
         <div className="flex flex-wrap gap-3 text-sm">
           <Link href="/privacy-policy" className="underline text-burgundy-700 font-medium">
             Privacy Policy
